@@ -5,7 +5,6 @@
 """
 from app.infra.config.providers import infra_config
 
-
 if __name__ == "__main__":
     assert infra_config.app.import_app_name, "缺少 import_app_name"
     assert infra_config.llm.base_url is not None, "缺少 llm.base_url"
