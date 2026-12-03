@@ -2,39 +2,30 @@
 Markdown 图片增强服务.
 
 职责: 扫描图片引用, 调视觉模型生成说明, 上传 MinIO 并替换正文地址.
-边界: 不生成图片, 不改动正文其他内容; 单张失败时保留可回退的地址与说明.
+边界: 不生成图片, 不改动正文其他内容; 图片说明失败直接抛出.
 """
 import base64
 import re
 from mimetypes import guess_type
 from pathlib import Path
-from typing import Any
 
-import requests
+from minio import Minio
+from minio.deleteobjects import DeleteObject
 
 from app.constants.file_constants import SUPPORTED_IMAGE_SUFFIXES
-from app.constants.http_constants import HTTP_STATUS_OK
 from app.constants.mineru_constants import IMAGE_CONTEXT_CHAR_LENGTH, MINERU_OUTPUT_ZIP_IMAGES_DIR
 from app.constants.prompt_constants import PROMPT_IMAGE_SUMMARY
-from app.infra.config.providers import infra_config
+from app.infra.llm.providers import llm_provider
 from app.infra.minio.minio_gateway import minio_gateway
 from app.process.import_.agent.state import ImportGraphState
 from app.shared.runtime.error_utils import business_error
 from app.shared.runtime.load_prompt import load_prompt
 from app.shared.runtime.logger import function_log, logger
+from langchain_core.messages import HumanMessage
+from langchain_core.output_parsers import StrOutputParser
 
 # 图片引用: (图片名, 本地图片 Path, (上文, 下文))
 ImageRef = tuple[str, Path, tuple[str, str]]
-
-# 视觉模型接口, 与 OpenAI Chat Completions 兼容
-_VISION_CHAT_PATH = "/chat/completions"
-
-# 视觉模型单次请求超时, 秒; 图片转 base64 后体积较大, 不宜过短
-_VISION_TIMEOUT_SECONDS = 120
-
-# 视觉模型温度兜底值, .env 未配置时使用
-_VISION_TEMPERATURE = 0.1
-
 
 def _build_image_ref_pattern(image_name: str) -> str:
     """拼出匹配单张图片引用的正则, 前后加边界避免 a.png 命中 aa.png."""
@@ -54,7 +45,7 @@ def enrich_markdown_images(state: ImportGraphState) -> ImportGraphState:
         1. 加载并校验 md, 定位图片目录
         2. 图片目录缺失或为空则跳过
         3. 收集图片引用, 无引用则跳过
-        4. 调视觉模型生成图片说明, 单张失败用文件名兜底
+        4. 调视觉模型生成图片说明
         5. 上传 MinIO 得到访问 URL
         6. 替换图片地址并保存新 md
         7. 回写 state 的 md_content 与 md_path
@@ -85,7 +76,7 @@ def enrich_markdown_images(state: ImportGraphState) -> ImportGraphState:
         logger.info(f"[提示] task_id={task_id} | 正文未引用图片, 跳过增强 | md_path={md_path_po}")
         return state
 
-    # 4. 调视觉模型生成图片说明, 单张失败用文件名兜底
+    # 4. 调视觉模型生成图片说明
     image_desc_map: dict[str, str] = describe_images(state, image_ref_list, md_path_po.stem)
 
     # 5. 上传 MinIO 得到访问 URL
@@ -112,10 +103,7 @@ def enrich_markdown_images(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 读取与收集
 # ---------------------------------------------------------------------------
-@function_log(
-    func_name="加载并校验 Markdown 数据",
-    return_names=["md_content", "md_path_po", "image_dir_po"],
-)
+@function_log(func_name="加载并校验 Markdown 数据",return_names=["md_content", "md_path_po", "image_dir_po"])
 def load_markdown(state: ImportGraphState) -> tuple[str, Path, Path | None]:
     """
     加载并校验 Markdown, 定位图片目录.
@@ -162,11 +150,7 @@ def load_markdown(state: ImportGraphState) -> tuple[str, Path, Path | None]:
 
 
 @function_log(func_name="收集 Markdown 图片引用", return_names=["image_ref_list"])
-def collect_image_refs(
-    state: ImportGraphState,
-    image_dir_po: Path,
-    md_content: str,
-) -> list[ImageRef]:
+def collect_image_refs(state: ImportGraphState, image_dir_po: Path, md_content: str) -> list[ImageRef]:
     """
     收集图片目录中的引用及上下文.
 
@@ -228,21 +212,17 @@ def collect_image_refs(
 # 多模态描述
 # ---------------------------------------------------------------------------
 @function_log(func_name="调用视觉模型生成图片说明", return_names=["image_desc_map"])
-def describe_images(
-    state: ImportGraphState,
-    image_ref_list: list[ImageRef],
-    doc_stem: str,
-) -> dict[str, str]:
+def describe_images(state: ImportGraphState, image_ref_list: list[ImageRef], doc_stem: str, ) -> dict[str, str]:
     """
     调用视觉模型为图片生成文字说明.
 
-    单张图片失败时用文件名兜底, 不中断整篇文档的导入.
+    单张图片失败时异常向上抛出.
 
     业务逻辑:
-        1. 校验视觉模型配置
+        1. 取 task_id, 视觉配置由视觉客户端校验
         2. 遍历图片引用
         3. 渲染提示词并请求视觉模型
-        4. 记录说明, 失败则用文件名兜底
+        4. 写入图片说明, 失败直接抛出
         5. 返回图片名到说明的映射
 
     Args:
@@ -251,18 +231,16 @@ def describe_images(
         doc_stem: 当前 Markdown 文件名, 不含后缀.
 
     Returns:
-        dict[str, str]: 图片名到说明的映射, 失败的图片说明为文件名.
+        dict[str, str]: 图片名到说明的映射.
 
     Raises:
         ValueError: 视觉模型配置缺失.
     """
-    # 1. 校验视觉模型配置
+    # 1. 取 task_id
     task_id: str = str(state.get("task_id", ""))
-    _validate_vision_config(task_id)
 
     # 2. 遍历图片引用
     image_desc_map: dict[str, str] = {}
-    failed_count: int = 0
     for image_name, image_path_po, image_context in image_ref_list:
         # 3. 渲染提示词并请求视觉模型
         image_prompt: str = load_prompt(
@@ -270,50 +248,25 @@ def describe_images(
             file_name=doc_stem,
             image_context=image_context,
         )
-        try:
-            image_desc_map[image_name] = _request_image_description(
-                image_name, image_path_po, image_prompt
-            )
-        except Exception as exc:
-            # 4. 记录说明, 失败则用文件名兜底; 单张失败可恢复, 继续下一张
-            failed_count += 1
-            image_desc_map[image_name] = image_name
-            logger.warning(
-                f"[警告] task_id={task_id} | 图片说明失败, 用文件名兜底 "
-                f"| image={image_name} | error={exc}"
-            )
-
-    # 5. 返回图片名到说明的映射
-    logger.info(
-        f"[提示] task_id={task_id} | 图片说明完成 "
-        f"| total={len(image_ref_list)} | failed={failed_count}"
-    )
+        image_desc_map[image_name] = _request_image_description(image_name, image_path_po, image_prompt)
+    # 5. 返回图片名到说明的映射; 全部成功才会走到这里
+    logger.info(f"[提示] task_id={task_id} | 图片说明完成 | total={len(image_ref_list)}")
     return image_desc_map
 
 
-def _validate_vision_config(task_id: str) -> None:
-    """校验视觉模型地址 密钥 模型名, 缺失即终止."""
-    if not infra_config.llm.base_url:
-        raise business_error(ValueError, task_id, "视觉模型配置缺失", field="OPENAI_BASE_URL")
-    if not infra_config.llm.api_key:
-        raise business_error(ValueError, task_id, "视觉模型配置缺失", field="OPENAI_API_KEY")
-    if not infra_config.llm.vl_model:
-        raise business_error(ValueError, task_id, "视觉模型配置缺失", field="VL_MODEL")
-
-
-def _request_image_description(
-    image_name: str,
-    image_path_po: Path,
-    image_prompt: str,
-) -> str:
+def _request_image_description(image_name: str, image_path_po: Path, image_prompt: str) -> str:
     """
     请求视觉模型生成单张图片说明.
 
     业务逻辑:
-        1. 读取图片并转 base64 数据 URI
-        2. 组装请求地址 请求头 请求体
-        3. 发送 POST 并校验 HTTP 状态码
-        4. 解析响应并校验说明非空
+        1. 获取图片类型
+        2. 读取图片并转 base64
+        3. 拼 data URI
+        4. 组装多模态消息
+        5. 获取视觉模型客户端
+        6. 组装模型调用链
+        7. 调用模型
+        8. 返回图片说明
 
     Args:
         image_name: 图片文件名, 只用于错误信息.
@@ -324,86 +277,48 @@ def _request_image_description(
         str: 图片说明.
 
     Raises:
-        RuntimeError: 请求失败 响应非法或说明为空.
+        Exception: 视觉模型调用失败.
     """
-    # 1. 读取图片并转 base64 数据 URI
+    # 1. 获取图片类型
     image_mime_type: str = guess_type(image_name)[0] or "application/octet-stream"
+    # 2. 读取图片并转base64数据
     image_base64: str = base64.b64encode(image_path_po.read_bytes()).decode("utf-8")
+    # 3. 组装图片url的base64格式
     image_data_uri: str = f"data:{image_mime_type};base64,{image_base64}"
-
-    # 2. 组装请求地址 请求头 请求体
-    request_url: str = f"{infra_config.llm.base_url.rstrip('/')}{_VISION_CHAT_PATH}"
-    request_headers: dict[str, str] = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {infra_config.llm.api_key}",
-    }
-    request_payload: dict[str, Any] = {
-        "model": infra_config.llm.vl_model,
-        "temperature": infra_config.llm.llm_temperature or _VISION_TEMPERATURE,
-        # 千问系列私有参数: 关闭思考链, 与旧客户端保持一致
-        "enable_thinking": False,
-        "messages": [
+    # 4. 组装多模态消息: 第一项文本提示词, 第二项图片 data URI
+    message = HumanMessage(
+        content=[
+            {"type": "text", "text": image_prompt},
             {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": image_prompt},
-                    {"type": "image_url", "image_url": {"url": image_data_uri}},
-                ],
-            }
-        ],
-    }
-
-    # 3. 发送 POST 并校验 HTTP 状态码
-    try:
-        resp: requests.Response = requests.post(
-            url=request_url,
-            headers=request_headers,
-            json=request_payload,
-            timeout=_VISION_TIMEOUT_SECONDS,
-        )
-    except requests.RequestException as exc:
-        raise RuntimeError(f"图片说明请求异常 | image={image_name} | error={exc}") from exc
-    if resp.status_code != HTTP_STATUS_OK:
-        raise RuntimeError(
-            f"图片说明接口 HTTP 异常 | image={image_name} | status_code={resp.status_code}"
-        )
-
-    # 4. 解析响应并校验说明非空
-    try:
-        resp_json: dict[str, Any] = resp.json()
-    except ValueError as exc:
-        raise RuntimeError(f"图片说明响应不是 JSON | image={image_name}") from exc
-
-    choice_list: list[Any] = resp_json.get("choices") or []
-    if not choice_list:
-        raise RuntimeError(f"图片说明响应缺少 choices | image={image_name}")
-    message: dict[str, Any] = choice_list[0].get("message") or {}
-    image_desc = message.get("content")
-    if not isinstance(image_desc, str) or not image_desc.strip():
-        raise RuntimeError(f"图片说明为空 | image={image_name}")
-    return image_desc.strip()
+                "type": "image_url",
+                "image_url": {"url": image_data_uri},
+            },
+        ]
+    )
+    # 5. 取视觉模型客户端
+    vision_model = llm_provider.vision_chat()
+    # 6. 模型 + 输出解析器组成调用链
+    chains = vision_model | StrOutputParser()
+    # 7. 调用模型
+    summary: str = chains.invoke([message])
+    # 8. 去掉首尾空白后返回
+    return summary.strip()
 
 
 # ---------------------------------------------------------------------------
 # MinIO 上传
 # ---------------------------------------------------------------------------
 @function_log(func_name="上传图片到 MinIO", return_names=["image_url_map"])
-def upload_images_to_minio(
-    state: ImportGraphState,
-    image_ref_list: list[ImageRef],
-    doc_stem: str,
-) -> dict[str, str]:
+def upload_images_to_minio(state: ImportGraphState, image_ref_list: list[ImageRef], doc_stem: str) -> dict[str, str]:
     """
-    上传图片, 全部成功后清理过期对象.
-
-    先上传后清理: 部分失败时旧图仍在, 原 Markdown 不会出现失效地址.
+    上传图片到 MinIO.
 
     业务逻辑:
-        1. 列出该文档已有的图片对象, MinIO 不可用时返回空映射
-        2. 逐张上传并生成访问 URL
-        3. 部分失败则跳过清理, 返回已成功的映射
-        4. 全部成功则删除本次未引用的过期对象
-        5. 返回图片名到访问 URL 的映射
+        1. 取客户端并创建结果字典
+        2. 查询并删除该文档旧图片
+        3. 逐张上传, 单张失败跳过
+        4. 生成访问地址并写入结果字典
+        5. 返回图片名到 URL 的映射
 
     Args:
         state: 图全局状态.
@@ -412,82 +327,63 @@ def upload_images_to_minio(
 
     Returns:
         dict[str, str]: 图片名到访问 URL 的映射.
+
+    Raises:
+        Exception: 客户端获取、旧对象查询或删除失败.
     """
-    # 1. 列出该文档已有的图片对象, 得到 文件名 -> 对象键
+    # 1. 取客户端并创建结果字典
     task_id: str = str(state.get("task_id", ""))
     image_url_map: dict[str, str] = {}
-    doc_image_prefix: str = minio_gateway.prefix_for(doc_stem)
-    try:
-        minio_client = minio_gateway.client
-        stored_object_map: dict[str, str] = {
-            Path(stored_object.object_name).name: stored_object.object_name
-            for stored_object in minio_client.list_objects(
-                bucket_name=minio_gateway.bucket_name,
-                prefix=doc_image_prefix,
-                recursive=True,
-            )
-        }
-    except Exception as exc:
-        # MinIO 不可用不影响文档导入, 保留原正文中的本地图片地址
-        logger.warning(
-            f"[警告] task_id={task_id} | MinIO 连接或列表失败, 跳过图片上传 | error={exc}"
-        )
-        return {}
+    minio_client: Minio = minio_gateway.client
 
-    # 2. 逐张上传并生成访问 URL
+    # 2. 查询并删除该文档旧图片
+    # prefix_for 已去掉开头 / 并补结尾 /, 避免误匹配同名前缀
+    doc_image_prefix: str = minio_gateway.prefix_for(doc_stem)
+    stored_object_list: list = list(
+        minio_client.list_objects(
+            bucket_name=minio_gateway.bucket_name,
+            prefix=doc_image_prefix,
+            recursive=True,
+        )
+    )
+    if stored_object_list:
+        delete_object_list = [DeleteObject(obj.object_name) for obj in stored_object_list]
+        delete_error_iter = minio_client.remove_objects(
+            bucket_name=minio_gateway.bucket_name,
+            delete_object_list=delete_object_list,
+        )
+        # remove_objects 返回生成器, 必须循环才会真正触发删除
+        for delete_error in delete_error_iter:
+            logger.warning(
+                f"[警告] task_id={task_id} | 旧图片删除失败 "
+                f"| object={delete_error.name} | code={delete_error.code}"
+            )
+
+    # 3. 逐张上传, 单张失败跳过
     for image_name, image_path_po, _ in image_ref_list:
-        image_mime_type: str = guess_type(image_name)[0] or "application/octet-stream"
         try:
+            # 4. 上传并生成访问地址
+            # object_name 统一拼 图片前缀/文档名/图片名, 不会以 / 开头
             minio_client.fput_object(
                 bucket_name=minio_gateway.bucket_name,
                 object_name=minio_gateway.object_name(doc_stem, image_name),
                 file_path=str(image_path_po),
-                content_type=image_mime_type,
+                content_type=guess_type(image_name)[0] or "application/octet-stream",
             )
-        except Exception as exc:
-            # 单张失败只记录, 不影响其他图片
-            logger.warning(
-                f"[警告] task_id={task_id} | 图片上传失败 "
-                f"| image={image_name} | error={exc}"
+            image_url: str = minio_gateway.build_image_url(doc_stem, image_name)
+            image_url_map[image_name] = image_url
+            logger.debug(
+                f"[调试] task_id={task_id} | 图片上传完成 "
+                f"| image={image_name} | url={image_url}"
+            )
+        except Exception:
+            logger.exception(
+                f"[异常] task_id={task_id} | 图片上传失败, 跳过 "
+                f"| image={image_name}"
             )
             continue
-        image_url_map[image_name] = minio_gateway.build_image_url(doc_stem, image_name)
-        logger.debug(f"[调试] task_id={task_id} | 图片上传完成 | image={image_name}")
 
-    # 3. 部分失败则跳过清理, 返回已成功的映射
-    if len(image_url_map) != len(image_ref_list):
-        logger.warning(
-            f"[警告] task_id={task_id} | 部分图片上传失败, 跳过过期对象清理 "
-            f"| uploaded={len(image_url_map)} | total={len(image_ref_list)}"
-        )
-        return image_url_map
-
-    # 4. 全部成功则删除本次未引用的过期对象
-    outdated_object_list: list[str] = [
-        object_name
-        for image_name, object_name in stored_object_map.items()
-        if image_name not in image_url_map
-    ]
-    removed_count: int = 0
-    for object_name in outdated_object_list:
-        try:
-            minio_client.remove_object(
-                bucket_name=minio_gateway.bucket_name,
-                object_name=object_name,
-            )
-            removed_count += 1
-        except Exception as exc:
-            logger.warning(
-                f"[警告] task_id={task_id} | 过期图片删除失败 "
-                f"| object={object_name} | error={exc}"
-            )
-    if outdated_object_list:
-        logger.info(
-            f"[提示] task_id={task_id} | 过期图片清理完成 "
-            f"| removed={removed_count} | failed={len(outdated_object_list) - removed_count}"
-        )
-
-    # 5. 返回图片名到访问 URL 的映射
+    # 5. 返回图片名到 URL 的映射
     logger.info(f"[提示] task_id={task_id} | 图片上传完成 | count={len(image_url_map)}")
     return image_url_map
 
@@ -496,19 +392,16 @@ def upload_images_to_minio(
 # 正文替换与落盘
 # ---------------------------------------------------------------------------
 @function_log(func_name="替换 Markdown 图片地址", return_names=["md_content"])
-def replace_image_refs(
-    md_content: str,
-    image_url_map: dict[str, str],
-    image_desc_map: dict[str, str],
-) -> str:
+def replace_image_refs(md_content: str, image_url_map: dict[str, str], image_desc_map: dict[str, str],) -> str:
     """
     把图片引用替换为 MinIO URL 与图片说明.
 
     业务逻辑:
-        1. 遍历上传成功的图片
-        2. 取说明, 缺失时用文件名
-        3. 清洗说明并替换原引用
-        4. 返回替换后的正文
+        1. 循环 image_url_map 取图片名与网络地址
+        2. 从 image_desc_map 取说明, 没有则用文件名
+        3. 编译匹配该图片的正则
+        4. 用 lambda 替换, 避免替换字符串被当成分组引用
+        5. 返回新的 md_content
 
     Args:
         md_content: 原正文.
@@ -518,23 +411,25 @@ def replace_image_refs(
     Returns:
         str: 替换后的正文.
     """
-    # 1. 遍历上传成功的图片
+    # 5.1 循环 image_url_map 取图片名与网络地址
     for image_name, image_url in image_url_map.items():
-        # 2. 取说明, 缺失时用文件名
-        image_desc: str = image_desc_map.get(image_name) or image_name
+        # 5.2 从 image_desc_map 取说明, 没有则用文件名
+        summary: str = image_desc_map.get(image_name) or image_name
 
-        # 3. 清洗说明并替换原引用:
-        #    说明里的换行会破坏 Markdown, 方括号会截断替代文本
-        image_desc = " ".join(image_desc.split())
-        image_desc = image_desc.replace("[", "【").replace("]", "】")
-        if not image_desc:
-            image_desc = image_name
-        replacement: str = f"![{image_desc}]({image_url})"
-        image_ref_pattern: str = _build_image_ref_pattern(image_name)
-        # 用函数替换, 避免说明或 URL 里的反斜杠被当作正则分组引用
-        md_content = re.sub(image_ref_pattern, lambda _match: replacement, md_content)
+        # 5.3 编译匹配该图片的正则
+        # 复用 _build_image_ref_pattern, 内部已加图片名前后边界
+        image_re = re.compile(_build_image_ref_pattern(image_name))
 
-    # 4. 返回替换后的正文
+        # 5.4 用 lambda 替换:
+        # f"![{summary}]({image_url})" 是普通字符串, 不是正则, 不需要额外加反斜杠
+        # sub 的第一个参数如果直接传字符串, 反斜杠会被当成正则分组引用
+        # lambda _: 替换串 的返回值不参与分组解析, 最安全
+        md_content = image_re.sub(
+            lambda _: f"![{summary}]({image_url})",
+            md_content
+        )
+
+    # 5.5 返回新的 md_content
     return md_content
 
 

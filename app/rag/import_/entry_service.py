@@ -45,10 +45,9 @@ def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
 
     # 3. 转 Path 并校验文件存在
     local_file_path_po: Path = Path(local_file_path)
-    if not local_file_path_po.exists():
-        raise business_error(FileNotFoundError, task_id, "输入文件不存在", path=local_file_path_po)
-    if not local_file_path_po.is_file():
-        raise business_error(FileNotFoundError, task_id, "输入路径不是常规文件", path=local_file_path_po)
+    # exists 判断路径是否存在, is_file 再确认是常规文件; 两个条件同时满足才继续
+    if not local_file_path_po.exists() or not local_file_path_po.is_file():
+        raise business_error(FileNotFoundError, task_id, "输入文件不存在或输入路径不是常规文件", path=local_file_path_po)
 
     # 4. 校验后缀在白名单内
     suffix: str = local_file_path_po.suffix.lower()
@@ -61,11 +60,11 @@ def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
     if suffix == MD_SUFFIX:
         state["is_md_read_enabled"] = True
         state["is_pdf_read_enabled"] = False
-        state["md_path"] = local_file_path
+        state["md_path"] = str(local_file_path)
     elif suffix == PDF_SUFFIX:
         state["is_md_read_enabled"] = False
         state["is_pdf_read_enabled"] = True
-        state["pdf_path"] = local_file_path
+        state["pdf_path"] = str(local_file_path)
     else:
         raise business_error(ValueError, task_id, "后缀校验通过但分流未命中", suffix=suffix)
 

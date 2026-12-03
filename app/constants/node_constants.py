@@ -14,7 +14,7 @@ NODE_DOCUMENT_SPLIT: Final[str] = "node_document_split"
 NODE_BGE_EMBEDDING: Final[str] = "node_bge_embedding"
 NODE_IMPORT_MILVUS: Final[str] = "node_import_milvus"
 
-# 查询流程, 待实现
+# 查询流程
 NODE_ITEM_NAME_CONFIRM: Final[str] = "node_item_name_confirm"
 NODE_ANSWER_OUTPUT: Final[str] = "node_answer_output"
 NODE_RERANK: Final[str] = "node_rerank"

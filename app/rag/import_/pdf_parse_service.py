@@ -73,8 +73,6 @@ def parse_pdf_to_markdown(state: ImportGraphState) -> ImportGraphState:
         TimeoutError: 轮询超时.
         RuntimeError: 接口异常或解压失败.
     """
-    task_id: str = state.get("task_id", "")
-
     # 1. 校验 pdf 路径与输出目录
     pdf_path_po, local_file_dir_po = validate_pdf_paths(state)
 
@@ -138,8 +136,9 @@ def validate_pdf_paths(state: ImportGraphState) -> tuple[Path, Path]:
     # 4. 转 Path 并校验 pdf 文件存在
     pdf_path_po: Path = Path(pdf_path)
     local_file_dir_po: Path = Path(local_file_dir)
-    if not pdf_path_po.is_file():
-        raise business_error(FileNotFoundError, task_id, "PDF 文件不存在或不是常规文件", pdf_path=pdf_path_po)
+    # 先用 exists 判断路径, 再用 is_file 排除目录; 任一不满足都终止
+    if not pdf_path_po.exists() or not pdf_path_po.is_file():
+        raise business_error(FileNotFoundError, task_id, "PDF 文件不存在或不是常规文件", path=pdf_path_po)
 
     # 5. 输出目录不存在则创建
     if not local_file_dir_po.is_dir():
@@ -183,7 +182,6 @@ def request_mineru_upload_url(state: ImportGraphState, pdf_file_name: str) -> tu
     request_payload: dict[str, Any] = {
         "files": [{"name": pdf_file_name}],
         "model_version": MINERU_MODEL_VERSION,
-        "extra_formats": ["html"],
     }
     request_url: str = f"{infra_config.mineru.base_url}{MINERU_BATCH_UPLOAD_PATH}"
 
@@ -218,7 +216,7 @@ def request_mineru_upload_url(state: ImportGraphState, pdf_file_name: str) -> tu
 
 
 @function_log(func_name="上传文件至预签名 URL")
-def upload_file_to_url(state: ImportGraphState, pdf_path_po: Path, upload_url: str) -> None:
+def upload_file_to_url(state: ImportGraphState, pdf_path_po: Path, upload_url: str):
     """
     上传 PDF 到预签名地址.
 
@@ -352,12 +350,7 @@ def poll_mineru_zip_url(state: ImportGraphState, batch_id: str) -> str:
 # 结果下载
 # ---------------------------------------------------------------------------
 @function_log(func_name="下载并解压 MinerU 解析结果", return_names=["md_path"])
-def download_and_extract_md(
-    state: ImportGraphState,
-    zip_url: str,
-    local_file_dir_po: Path,
-    pdf_stem: str,
-) -> str:
+def download_and_extract_md(state: ImportGraphState, zip_url: str, local_file_dir_po: Path, pdf_stem: str) -> str:
     """
     下载解析 ZIP, 解压并提取目标 Markdown 路径.
 
