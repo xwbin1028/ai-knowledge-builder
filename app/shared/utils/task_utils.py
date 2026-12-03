@@ -57,7 +57,7 @@ _NODE_NAME_TO_CN: dict[str, str] = {
     NODE_IMPORT_MILVUS: "导入向量库",
     NODE_END: "处理完成",
     "END": "处理完成",
-    # 查询流程, 待实现
+    # 查询流程
     NODE_ITEM_NAME_CONFIRM: "确认问题产品",
     NODE_ANSWER_OUTPUT: "生成答案",
     NODE_RERANK: "重排序",
