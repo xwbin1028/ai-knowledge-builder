@@ -9,10 +9,8 @@ from typing import Any
 from app.constants.file_constants import ALLOWED_INPUT_SUFFIXES, MD_SUFFIX, PDF_SUFFIX
 from app.process.import_.agent.state import ImportGraphState
 from app.shared.runtime.error_utils import business_error
-from app.shared.runtime.logger import function_log
 
 
-@function_log(func_name="校验输入文件并识别类型", return_names=["state"])
 def resolve_input_file(state: ImportGraphState) -> ImportGraphState:
     """
     校验输入文件并识别类型.

@@ -36,7 +36,6 @@ _TITLE_RE: Final[re.Pattern[str]] = re.compile(TITLE_PATTERN)
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="按标题与长度切分文档", return_names=["state"])
 def split_document(state: ImportGraphState) -> ImportGraphState:
     """
     切分文档主入口.

@@ -25,6 +25,4 @@ def rerank_documents(state: QueryGraphState) -> QueryGraphState:
     Returns:
         QueryGraphState: 原样返回, 当前未实现.
     """
-    session_id: str = str(state.get("session_id", ""))
-    logger.warning(f"[警告] session_id={session_id} | 文档重排未实现, 跳过")
     return state

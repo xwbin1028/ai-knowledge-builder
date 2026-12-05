@@ -5,9 +5,7 @@
 边界: 不负责切分与向量生成, 不维护 item_name 集合.
 """
 from typing import Any
-
 from pymilvus import DataType, MilvusClient
-
 from app.constants.embedding_constants import (
     BGE_M3_VECTOR_DIM,
     CHUNK_FIELD_DENSE_VECTOR,
@@ -45,7 +43,6 @@ Chunk = dict[str, Any]
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="写入切片向量索引", return_names=["state"])
 def index_chunks(state: ImportGraphState) -> ImportGraphState:
     """
     切片入库主入口.
