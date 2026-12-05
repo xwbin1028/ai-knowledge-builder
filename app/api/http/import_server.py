@@ -116,9 +116,7 @@ def upload_file(
         raise HTTPException(status_code=HTTP_STATUS_BAD_REQUEST, detail="请上传文件")
 
     current_file: UploadFile = files[0]
-    file_name: str = Path(current_file.filename or "").name
-    if not file_name:
-        raise HTTPException(status_code=HTTP_STATUS_BAD_REQUEST, detail="文件名不能为空")
+    file_name = current_file.filename
 
     task_id: str = str(uuid.uuid4())
     local_dir_po: Path = (
@@ -164,3 +162,7 @@ def get_import_status(task_id: str) -> StatusResponse:
         done_list=get_done_task_list(task_id),
         running_list=get_running_task_list(task_id),
     )
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app=app, host="0.0.0.0", port=8000)

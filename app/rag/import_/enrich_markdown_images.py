@@ -8,10 +8,8 @@ import base64
 import re
 from mimetypes import guess_type
 from pathlib import Path
-
 from minio import Minio
 from minio.deleteobjects import DeleteObject
-
 from app.constants.file_constants import SUPPORTED_IMAGE_SUFFIXES
 from app.constants.mineru_constants import IMAGE_CONTEXT_CHAR_LENGTH, MINERU_OUTPUT_ZIP_IMAGES_DIR
 from app.constants.prompt_constants import PROMPT_IMAGE_SUMMARY
@@ -36,7 +34,6 @@ def _build_image_ref_pattern(image_name: str) -> str:
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="增强 Markdown 图片", return_names=["state"])
 def enrich_markdown_images(state: ImportGraphState) -> ImportGraphState:
     """
     Markdown 图片增强主入口.

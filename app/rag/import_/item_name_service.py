@@ -46,7 +46,6 @@ Chunk = dict[str, Any]
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="识别主体名称并写入索引", return_names=["state"])
 def recognize_and_index_item_name(state: ImportGraphState) -> ImportGraphState:
     """
     识别主体名称并写入索引.

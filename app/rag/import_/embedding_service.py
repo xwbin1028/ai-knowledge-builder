@@ -25,7 +25,6 @@ Chunk = dict[str, Any]
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="批量生成切片向量", return_names=["state"])
 def generate_chunk_embeddings(state: ImportGraphState) -> ImportGraphState:
     """
     切片向量化主入口.
@@ -113,11 +112,7 @@ def get_chunks(state: ImportGraphState) -> list[Chunk]:
 # 批量向量化
 # ---------------------------------------------------------------------------
 @function_log(func_name="按批生成切片向量")
-def embed_chunks_in_batches(
-    chunks: list[Chunk],
-    default_item_name: str,
-    task_id: str,
-) -> None:
+def embed_chunks_in_batches(chunks: list[Chunk], default_item_name: str, task_id: str) -> None:
     """
     按批生成切片向量并回填.
 
@@ -198,13 +193,8 @@ def _build_embedding_text(chunk: Chunk, default_item_name: str) -> str:
     return content or item_name
 
 
-def _validate_embedding_result(
-    dense_list: list[Any],
-    sparse_list: list[Any],
-    expected_count: int,
-    task_id: str,
-    batch_index: int,
-) -> None:
+def _validate_embedding_result(dense_list: list[Any], sparse_list: list[Any], expected_count: int, task_id: str,
+                               batch_index: int) -> None:
     """校验向量数量 稠密维度与稀疏向量非空."""
     if len(dense_list) != expected_count or len(sparse_list) != expected_count:
         raise business_error(

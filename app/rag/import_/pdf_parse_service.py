@@ -48,7 +48,6 @@ from app.shared.runtime.logger import PROJECT_ROOT, function_log, logger
 # ---------------------------------------------------------------------------
 # 主流程
 # ---------------------------------------------------------------------------
-@function_log(func_name="PDF 解析主入口", return_names=["state"])
 def parse_pdf_to_markdown(state: ImportGraphState) -> ImportGraphState:
     """
     PDF 解析主入口, MinerU 全链路.
