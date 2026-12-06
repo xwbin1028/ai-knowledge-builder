@@ -3,8 +3,8 @@
 
 读取 state, 调用网络搜索服务, 并行分支只回写 web_search_docs.
 """
-from typing import Any
-
+import sys
+import time
 from app.constants.node_constants import NODE_WEB_SEARCH_MCP
 from app.process.query.agent.state import QueryGraphState
 from app.rag.query.web_search_service import search_by_web
@@ -13,7 +13,7 @@ from app.shared.utils.task_utils import add_done_task, add_running_task
 
 
 @node_log(NODE_WEB_SEARCH_MCP)
-def node_web_search_mcp(state: QueryGraphState) -> dict[str, Any]:
+def node_web_search_mcp(state: QueryGraphState):
     """
     节点: 网络搜索.
 
@@ -25,9 +25,10 @@ def node_web_search_mcp(state: QueryGraphState) -> dict[str, Any]:
     Returns:
         dict[str, Any]: 只包含 web_search_docs 的局部更新.
     """
-    session_id: str = str(state.get("session_id", ""))
-    is_stream: bool = bool(state.get("is_stream", False))
-    add_running_task(session_id, NODE_WEB_SEARCH_MCP, is_stream)
+    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state["is_stream"])
+    time.sleep(1)
     state = search_by_web(state)
-    add_done_task(session_id, NODE_WEB_SEARCH_MCP, is_stream)
-    return {"web_search_docs": state.get("web_search_docs", [])}
+    add_done_task(state["session_id"], sys._getframe().f_code.co_name, state["is_stream"])
+    return {
+        "web_search_docs": []
+    }

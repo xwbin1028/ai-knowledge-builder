@@ -3,8 +3,8 @@
 
 读取 state, 调用向量检索服务, 并行分支只回写 embedding_chunks.
 """
-from typing import Any
-
+import sys
+import time
 from app.constants.node_constants import NODE_SEARCH_EMBEDDING
 from app.process.query.agent.state import QueryGraphState
 from app.rag.query.embedding_search_service import search_by_embedding
@@ -13,7 +13,7 @@ from app.shared.utils.task_utils import add_done_task, add_running_task
 
 
 @node_log(NODE_SEARCH_EMBEDDING)
-def node_search_embedding(state: QueryGraphState) -> dict[str, Any]:
+def node_search_embedding(state: QueryGraphState):
     """
     节点: 向量检索.
 
@@ -25,9 +25,10 @@ def node_search_embedding(state: QueryGraphState) -> dict[str, Any]:
     Returns:
         dict[str, Any]: 只包含 embedding_chunks 的局部更新.
     """
-    session_id: str = str(state.get("session_id", ""))
-    is_stream: bool = bool(state.get("is_stream", False))
-    add_running_task(session_id, NODE_SEARCH_EMBEDDING, is_stream)
+    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+    time.sleep(1)
     state = search_by_embedding(state)
-    add_done_task(session_id, NODE_SEARCH_EMBEDDING, is_stream)
-    return {"embedding_chunks": state.get("embedding_chunks", [])}
+    add_done_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
+    return {
+        "embedding_chunks": []
+    }
