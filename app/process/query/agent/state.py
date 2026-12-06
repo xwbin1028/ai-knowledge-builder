@@ -1,40 +1,41 @@
-"""
-查询流程状态.
-
-QueryGraphState 定义查询链路流转的字段, 默认模板与工厂方法保证会话间隔离.
-"""
+from typing_extensions import TypedDict
+from typing import List
 import copy
-from typing import Any, TypedDict
-
 
 class QueryGraphState(TypedDict):
-    """查询流程状态, 字段只增不改名."""
-
-    session_id: str                      # 会话唯一标识
-    original_query: str                  # 用户原始问题
+    """
+    QueryGraphState 定义了整个查询流程中流转的数据结构。
+    TypedDict 让我们在代码中能有自动补全和类型检查。
+    使用字典式访问（如 state["session_id"]、state.get("answer")）。
+    """
+    session_id: str  # 会话唯一标识
+    original_query: str  # 用户原始问题
 
     # 检索过程中的中间数据
-    embedding_chunks: list[dict[str, Any]]       # 普通向量检索切片
-    hyde_embedding_chunks: list[dict[str, Any]]  # HyDE 检索切片
-    web_search_docs: list[dict[str, Any]]        # 网络搜索文档
+    embedding_chunks: list  # 普通向量检索回来的切片
+    hyde_embedding_chunks: list  # HyDE 检索回来的切片
+    web_search_docs: list  # 网络搜索回来的文档
 
     # 排序过程中的数据
-    rrf_chunks: list[dict[str, Any]]     # RRF 融合后的切片
-    reranked_docs: list[dict[str, Any]]  # 重排后的最终文档
+    rrf_chunks: list  # RRF 融合排序后的切片
+    reranked_docs: list  # 重排序后的最终 Top-K 文档
 
     # 生成过程中的数据
-    prompt: str                          # 组装好的 Prompt
-    answer: str                          # 最终答案
+    prompt: str  # 组装好的 Prompt
+    answer: str  # 最终生成的答案
 
     # 辅助信息
-    item_names: list[str]                # 提取出的商品名称
-    rewritten_query: str                 # 改写后的问题
-    history: list[dict[str, Any]]        # 历史对话记录
-    is_stream: bool                      # 是否流式输出
-    image_urls: list[str]                # 答案引用的图片链接
+    item_names: List[str]  # 提取出的商品名称
+    rewritten_query: str  # 改写后的问题
+    history: list  # 历史对话记录
+    is_stream: bool  # 是否流式输出标记
+    image_urls: List[str]  # 答案中引用的图片链接
 
 
-QUERY_GRAPH_DEFAULT_STATE: QueryGraphState = {
+# ========================
+# 默认状态（全部为空）
+# ========================
+query_graph_default_state: QueryGraphState = {
     "session_id": "",
     "original_query": "",
     "embedding_chunks": [],
@@ -48,48 +49,39 @@ QUERY_GRAPH_DEFAULT_STATE: QueryGraphState = {
     "rewritten_query": "",
     "history": [],
     "is_stream": False,
-    "image_urls": [],
+    "image_urls": []
 }
 
 
-def create_query_default_state(**overrides: Any) -> QueryGraphState:
+# ========================
+# 创建默认状态（可覆盖）
+# ========================
+def create_query_default_state(**overrides) -> QueryGraphState:
     """
-    创建带初始值的查询状态.
-
-    深拷贝默认模板, 避免会话间共享可变对象.
-
-    Args:
-        **overrides: 需要覆盖的字段.
-
-    Returns:
-        QueryGraphState: 新状态.
+    创建查询流程的默认状态，支持覆盖字段
     """
-    new_state: QueryGraphState = copy.deepcopy(QUERY_GRAPH_DEFAULT_STATE)
-    new_state.update(overrides)
-    return new_state
+    state = copy.deepcopy(query_graph_default_state)
+    state.update(overrides)
+    return state
 
 
+# ========================
+# 获取干净状态
+# ========================
 def get_query_default_state() -> QueryGraphState:
     """
-    创建完全默认的查询状态.
-
-    Returns:
-        QueryGraphState: 新状态.
+    返回一个新的状态实例，避免全局变量污染。
     """
-    return create_query_default_state()
+    return copy.deepcopy(query_graph_default_state)
 
 
-def copy_query_state(state: QueryGraphState, **overrides: Any) -> QueryGraphState:
+# ========================
+# 状态复制函数
+# ========================
+def copy_query_state(state: QueryGraphState, **overrides) -> QueryGraphState:
     """
-    复制现有查询状态并覆盖字段.
-
-    Args:
-        state: 原状态.
-        **overrides: 需要覆盖的字段.
-
-    Returns:
-        QueryGraphState: 新状态, 不污染原数据.
+    复制现有状态并可覆盖字段，深拷贝，不污染原数据
     """
-    new_state: QueryGraphState = copy.deepcopy(state)
+    new_state = copy.deepcopy(state)
     new_state.update(overrides)
     return new_state
