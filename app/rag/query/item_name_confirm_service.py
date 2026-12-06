@@ -26,4 +26,5 @@ def confirm_item_name(state: QueryGraphState) -> QueryGraphState:
     Returns:
         QueryGraphState: 原样返回, 当前未实现.
     """
+    state["item_names"] = ["烫金机"]
     return state
