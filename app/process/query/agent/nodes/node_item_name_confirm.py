@@ -28,3 +28,12 @@ def node_item_name_confirm(state: QueryGraphState):
     state = confirm_item_name(state)
     add_done_task(state["session_id"], sys._getframe().f_code.co_name, state["is_stream"])
     return state
+
+if __name__ == "__main__":
+    mock_state = {
+        "session_id": "test_session_001",
+        "original_query": "HAK 180 烫金机怎么用？",
+        "is_stream": False,
+    }
+    result_state = node_item_name_confirm(mock_state)
+    print(result_state)

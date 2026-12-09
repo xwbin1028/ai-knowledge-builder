@@ -2,7 +2,7 @@ from fastapi import FastAPI, BackgroundTasks
 from fastapi.responses import FileResponse, EventSourceResponse
 from mimetypes import guess_type
 from fastapi.requests import Request
-from app.api.schema.query_schema import QueryRequest, QueryAsyncResponse, QueryResponse
+from app.api.schema.query_schema import *
 from app.process.query.agent.main_graph import query_graph_app
 from app.process.query.agent.state import create_query_default_state, QueryGraphState
 from app.shared.runtime.logger import logger, PROJECT_ROOT
@@ -10,6 +10,7 @@ from pathlib import Path
 from app.shared.utils.sse_utils import sse_generator, push_to_session, SSEEvent, create_sse_queue
 from app.shared.utils.task_utils import update_task_status, TASK_STATUS_PROCESSING, TASK_STATUS_FAILED, \
     TASK_STATUS_COMPLETED, clear_task, get_done_task_list
+from app.infra.persistence.history_repository import history_repository
 
 app = FastAPI(description="查询模块的接口")
 
@@ -20,7 +21,6 @@ def health():
     return {
         "code": 0
     }
-
 
 # 接口2 查询页面
 @app.get("/html")
@@ -33,7 +33,6 @@ def return_chat_html():
         media_type=guess_type(html_path_obj.name)[0]
     )
 
-
 # 接口3: 流式接口
 # from fastapi.requests import Request 整个请求包装成的对象! 可以获取数据  获取是否断开的状态
 @app.get("/stream/{session_id}")
@@ -41,7 +40,6 @@ def stream(session_id: str, request: Request):
     return EventSourceResponse(
         sse_generator(session_id, request)
     )
-
 
 # 接口4: 问题触发接口(异步/同步)
 def invoke_query_graph(session_id: str, original_query: str, is_stream: bool):
@@ -80,7 +78,6 @@ def invoke_query_graph(session_id: str, original_query: str, is_stream: bool):
         if is_stream:
             # {"error":"错误信息"}
             push_to_session(session_id, SSEEvent.ERROR, {"error": f"异常信息为:{str(e)}"})
-
 
 @app.post("/query")
 def query(tasks: BackgroundTasks, params: QueryRequest):
@@ -122,6 +119,40 @@ def query(tasks: BackgroundTasks, params: QueryRequest):
             image_urls=image_urls
         )
 
+
+# 接口5: 清空历史聊天记录
+@app.delete("/history/{session_id}")
+def clear_history(session_id: str):
+    deleted_count = history_repository.clear_session(session_id=session_id)
+    logger.info(f"完成{session_id}的历史记录清空,共计删除:{deleted_count}条!")
+    return HistoryDeleteResponse(
+        message=f"完成{session_id}的历史记录清空,共计删除:{deleted_count}条!",
+        deleted_count=deleted_count
+    )
+
+
+# 接口6: 查询聊天记录
+@app.get("/history/{session_id}")
+def list_history(session_id: str):
+    history_message: list[dict] = history_repository.list_recent(session_id=session_id, limit=20)
+    item_list: list[HistoryItemResponse] = [
+        HistoryItemResponse(
+            id=str(message_dict.get("_id")),  # ObjectId -> str
+            session_id=session_id,
+            role=message_dict.get("role"),
+            text=message_dict.get("text"),
+            rewritten_query=message_dict.get("rewritten_query"),
+            item_names=message_dict.get("item_names", []),
+            image_urls=message_dict.get("image_urls", []),
+            ts=message_dict.get("ts")
+        )
+        for message_dict in history_message
+    ]
+    logger.info(f"查询{session_id}对应的聊天记录,共查询到:{len(item_list)}条记录!")
+    return HistoryResponse(
+        session_id=session_id,
+        items=item_list
+    )
 
 if __name__ == "__main__":
     import uvicorn

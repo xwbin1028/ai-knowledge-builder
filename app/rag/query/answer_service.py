@@ -4,6 +4,7 @@
 职责: 根据问题 历史与检索文档生成最终答案.
 边界: 不负责检索与重排, 不写向量库.
 """
+from app.infra.persistence.history_repository import history_repository
 from app.shared.runtime.logger import function_log, logger
 from app.process.query.agent.state import QueryGraphState
 from app.shared.utils.task_utils import push_to_session
@@ -48,8 +49,21 @@ def generate_answer(state: QueryGraphState) -> QueryGraphState:
             push_to_session(session_id, SSEEvent.DELTA, {"delta": ch})
             time.sleep(0.1)
         logger.info(f"流式输出完成，总长度: {len(final_text)}")
+
+        # final
+
     else:
         final_text = base_answer
+
+    # 模拟添加回答的内容
+    history_repository.save_message(
+        session_id=state.get("session_id"),
+        role="assistant",
+        text=final_text,
+        rewritten_query="烫金机贼拉好用!",
+        item_names=state.get("item_names", []),
+        image_urls=image_urls
+    )
 
     # 关键点：return 必须保留 session_id！
     return {
