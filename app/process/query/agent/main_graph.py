@@ -64,7 +64,7 @@ def after_item_name_confirm(state: QueryGraphState) -> str | tuple[str, ...]:
 
     if not item_names:
         logger.warning(f"[警告] session_id={session_id} | 未识别到商品名称, 结束查询")
-        return END
+        return NODE_ANSWER_OUTPUT
 
     logger.info(
         f"[提示] session_id={session_id} | 商品名称确认完成 | count={len(item_names)}"
@@ -76,7 +76,7 @@ def after_item_name_confirm(state: QueryGraphState) -> str | tuple[str, ...]:
 # 边连接
 # ---------------------------------------------------------------------------
 _path_map: dict[str, str] = {
-    END: END,
+    NODE_ANSWER_OUTPUT: NODE_ANSWER_OUTPUT,
     NODE_SEARCH_EMBEDDING: NODE_SEARCH_EMBEDDING,
     NODE_SEARCH_EMBEDDING_HYDE: NODE_SEARCH_EMBEDDING_HYDE,
     NODE_WEB_SEARCH_MCP: NODE_WEB_SEARCH_MCP,

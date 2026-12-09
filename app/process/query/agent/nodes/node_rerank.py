@@ -3,8 +3,6 @@
 
 读取 state, 调用重排服务, 回写 reranked_docs.
 """
-import sys
-import time
 from app.constants.node_constants import NODE_RERANK
 from app.process.query.agent.state import QueryGraphState
 from app.rag.query.rerank_service import rerank_documents
@@ -13,7 +11,7 @@ from app.shared.utils.task_utils import add_done_task, add_running_task
 
 
 @node_log(NODE_RERANK)
-def node_rerank(state: QueryGraphState):
+def node_rerank(state: QueryGraphState) -> QueryGraphState:
     """
     节点: 重排检索文档.
 
@@ -23,8 +21,9 @@ def node_rerank(state: QueryGraphState):
     Returns:
         QueryGraphState: 已写入重排结果的状态.
     """
-    add_running_task(state["session_id"], sys._getframe().f_code.co_name, state.get("is_stream"))
-    time.sleep(1)
+    session_id: str = str(state.get("session_id", ""))
+    is_stream: bool = bool(state.get("is_stream", False))
+    add_running_task(session_id, NODE_RERANK, is_stream)
     state = rerank_documents(state)
-    add_done_task(state['session_id'], sys._getframe().f_code.co_name, state.get("is_stream"))
+    add_done_task(session_id, NODE_RERANK, is_stream)
     return state
