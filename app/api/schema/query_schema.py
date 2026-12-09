@@ -16,3 +16,23 @@ class QueryResponse(BaseModel):
     answer:str
     done_list:list[str]
     image_urls:list[str]
+
+
+class HistoryDeleteResponse(BaseModel):
+    message:str
+    deleted_count:int
+
+class HistoryItemResponse(BaseModel):
+    id:str
+    session_id:str
+    role:str
+    text:str
+    rewritten_query:str
+    item_names:list[str]
+    image_urls:list[str]
+    ts:float
+
+
+class HistoryResponse(BaseModel):
+    session_id:str
+    items:list[HistoryItemResponse]
