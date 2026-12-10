@@ -1,158 +1,214 @@
-from fastapi import FastAPI, BackgroundTasks
-from fastapi.responses import FileResponse, EventSourceResponse
-from mimetypes import guess_type
-from fastapi.requests import Request
-from app.api.schema.query_schema import *
-from app.process.query.agent.main_graph import query_graph_app
-from app.process.query.agent.state import create_query_default_state, QueryGraphState
-from app.shared.runtime.logger import logger, PROJECT_ROOT
+"""
+查询模块 HTTP 接口.
+
+职责: 提供查询页面 流式事件 同步查询与历史记录接口.
+边界: 只做参数校验与图调用, 业务逻辑在查询节点中.
+"""
 from pathlib import Path
-from app.shared.utils.sse_utils import sse_generator, push_to_session, SSEEvent, create_sse_queue
-from app.shared.utils.task_utils import update_task_status, TASK_STATUS_PROCESSING, TASK_STATUS_FAILED, \
-    TASK_STATUS_COMPLETED, clear_task, get_done_task_list
+from mimetypes import guess_type
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from sse_starlette.sse import EventSourceResponse
+
+from app.api.schema.query_schema import (
+    HistoryDeleteResponse,
+    HistoryItemResponse,
+    HistoryResponse,
+    QueryAsyncResponse,
+    QueryRequest,
+    QueryResponse,
+)
+from app.constants.http_constants import HTTP_STATUS_SERVER_ERROR_START
 from app.infra.persistence.history_repository import history_repository
+from app.process.query.agent.main_graph import query_graph_app
+from app.process.query.agent.state import QueryGraphState, create_query_default_state
+from app.shared.runtime.logger import PROJECT_ROOT, logger
+from app.shared.utils.sse_utils import (
+    SSEEvent,
+    create_sse_queue,
+    push_to_session,
+    sse_generator,
+)
+from app.shared.utils.task_utils import (
+    TASK_STATUS_COMPLETED,
+    TASK_STATUS_FAILED,
+    TASK_STATUS_PROCESSING,
+    clear_task,
+    get_done_task_list,
+    update_task_status,
+)
 
-app = FastAPI(description="查询模块的接口")
+app = FastAPI(title="查询模块接口", description="文档查询 流式输出与历史记录")
 
 
-# 接口1 状态检查
 @app.get("/health")
-def health():
-    return {
-        "code": 0
-    }
+def health() -> dict[str, int]:
+    """健康检查."""
+    return {"code": 0}
 
-# 接口2 查询页面
+
 @app.get("/html")
-def return_chat_html():
-    html_path_obj: Path = PROJECT_ROOT / "app" / "resources" / "html" / "chat.html"
+def return_chat_html() -> FileResponse:
+    """
+    返回查询页面.
 
+    Raises:
+        HTTPException: 页面文件不存在.
+    """
+    html_path_po: Path = PROJECT_ROOT / "app" / "resources" / "html" / "chat.html"
+    if not html_path_po.is_file():
+        raise HTTPException(status_code=404, detail="查询页面不存在")
     return FileResponse(
-        # filename=, 下载头
-        path=str(html_path_obj),
-        media_type=guess_type(html_path_obj.name)[0]
+        path=str(html_path_po),
+        media_type=guess_type(str(html_path_po))[0] or "text/html",
     )
 
-# 接口3: 流式接口
-# from fastapi.requests import Request 整个请求包装成的对象! 可以获取数据  获取是否断开的状态
+
 @app.get("/stream/{session_id}")
-def stream(session_id: str, request: Request):
-    return EventSourceResponse(
-        sse_generator(session_id, request)
+def stream(session_id: str, request: Request) -> EventSourceResponse:
+    """建立 SSE 流式连接."""
+    return EventSourceResponse(sse_generator(session_id, request))
+
+
+def invoke_query_graph(
+    session_id: str,
+    original_query: str,
+    is_stream: bool,
+) -> QueryGraphState | None:
+    """
+    执行查询图.
+
+    Args:
+        session_id: 会话 ID.
+        original_query: 用户原始问题.
+        is_stream: 是否流式输出.
+
+    Returns:
+        QueryGraphState | None: 查询成功返回最终状态, 失败返回 None.
+    """
+    state: QueryGraphState = create_query_default_state(
+        session_id=session_id,
+        original_query=original_query,
+        is_stream=is_stream,
     )
 
-# 接口4: 问题触发接口(异步/同步)
-def invoke_query_graph(session_id: str, original_query: str, is_stream: bool):
-    # 1. 准备state数据
-    state: QueryGraphState = create_query_default_state(session_id=session_id,
-                                                        original_query=original_query,
-                                                        is_stream=is_stream)
-    # 2. 动态执行(动态执行)
     try:
-        # 任务的开始状态 task_utils
         update_task_status(session_id, TASK_STATUS_PROCESSING, is_stream)
-        # 开始执行图状态
-        result = query_graph_app.invoke(state)
-        # 任务的成功状态 task_utils
+        result_state: QueryGraphState = query_graph_app.invoke(state)
         update_task_status(session_id, TASK_STATUS_COMPLETED, is_stream)
 
-        # 流式输出
         if is_stream:
             push_to_session(
                 session_id,
                 SSEEvent.FINAL,
                 {
-                    "answer": result.get("answer"),
+                    "answer": result_state.get("answer"),
                     "status": "completed",
-                    "image_urls": result.get("image_urls")
-                }
+                    "image_urls": result_state.get("image_urls", []),
+                },
             )
-
-        # 非流式输出
-        return result
-
-    except Exception as e:
-        # 任务的失败状态 task_utils
-        update_task_status(session_id, TASK_STATUS_FAILED, is_stream)  # 显示任务状态
-        logger.exception(f"查询任务发生异常,异常信息为:{str(e)}")
+        return result_state
+    except Exception as exc:
+        update_task_status(session_id, TASK_STATUS_FAILED, is_stream)
+        logger.exception(f"[异常] session_id={session_id} | 查询任务失败")
         if is_stream:
-            # {"error":"错误信息"}
-            push_to_session(session_id, SSEEvent.ERROR, {"error": f"异常信息为:{str(e)}"})
+            push_to_session(session_id, SSEEvent.ERROR, {"error": str(exc)})
+        return None
 
-@app.post("/query")
-def query(tasks: BackgroundTasks, params: QueryRequest):
-    # 本质就是执行查询图 [异步/同步]
-    # 1.先获取参数 [session_id/original_query/is_stream]
-    session_id = params.session_id
-    original_query = params.query
-    is_stream = params.is_stream
+
+@app.post("/query", response_model=QueryAsyncResponse | QueryResponse)
+def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | QueryResponse:
+    """
+    触发查询.
+
+    Args:
+        tasks: FastAPI 后台任务.
+        params: 查询参数.
+
+    Returns:
+        QueryAsyncResponse | QueryResponse: 流式任务返回任务信息, 同步查询返回答案.
+
+    Raises:
+        HTTPException: 同步查询失败.
+    """
+    session_id: str = params.session_id
+    original_query: str = params.query
+    is_stream: bool = params.is_stream
 
     clear_task(session_id)
 
-    # 2.判断is_stream是否是异步
     if is_stream:
         create_sse_queue(session_id)
-        # 是  -> tasks.add()
-        tasks.add_task(invoke_query_graph, session_id=session_id, original_query=original_query, is_stream=is_stream)
-        # return QueryAsyncResponse
+        tasks.add_task(
+            invoke_query_graph,
+            session_id=session_id,
+            original_query=original_query,
+            is_stream=is_stream,
+        )
         return QueryAsyncResponse(
             message=f"{session_id}任务开始查询中...",
-            session_id=session_id
-        )
-    else:
-        # 不是 -> 调用方法
-        result: QueryGraphState = invoke_query_graph(session_id=session_id, original_query=original_query,
-                                                     is_stream=is_stream)
-        # answer
-        answer: str = result.get("answer")
-        # image_urls
-        image_urls: list[str] = result.get("image_urls", [])
-        # done_list  ->  task_utils  get...
-        done_list: list[str] = get_done_task_list(session_id)
-
-        # return QueryResponse
-        return QueryResponse(
-            message=f"{session_id}已经处理完毕了!",
             session_id=session_id,
-            answer=answer,
-            done_list=done_list,
-            image_urls=image_urls
         )
 
+    result_state = invoke_query_graph(
+        session_id=session_id,
+        original_query=original_query,
+        is_stream=is_stream,
+    )
+    if result_state is None:
+        raise HTTPException(
+            status_code=HTTP_STATUS_SERVER_ERROR_START,
+            detail="查询失败, 请查看服务日志",
+        )
 
-# 接口5: 清空历史聊天记录
-@app.delete("/history/{session_id}")
-def clear_history(session_id: str):
-    deleted_count = history_repository.clear_session(session_id=session_id)
-    logger.info(f"完成{session_id}的历史记录清空,共计删除:{deleted_count}条!")
+    return QueryResponse(
+        message=f"{session_id}已经处理完毕了!",
+        session_id=session_id,
+        answer=str(result_state.get("answer") or ""),
+        done_list=get_done_task_list(session_id),
+        image_urls=result_state.get("image_urls", []),
+    )
+
+
+@app.delete("/history/{session_id}", response_model=HistoryDeleteResponse)
+def clear_history(session_id: str) -> HistoryDeleteResponse:
+    """清空指定会话的历史记录."""
+    deleted_count: int = history_repository.clear_session(session_id=session_id)
+    logger.info(
+        f"[提示] session_id={session_id} | 历史记录已清空 | count={deleted_count}"
+    )
     return HistoryDeleteResponse(
         message=f"完成{session_id}的历史记录清空,共计删除:{deleted_count}条!",
-        deleted_count=deleted_count
+        deleted_count=deleted_count,
     )
 
 
-# 接口6: 查询聊天记录
-@app.get("/history/{session_id}")
-def list_history(session_id: str):
-    history_message: list[dict] = history_repository.list_recent(session_id=session_id, limit=20)
+@app.get("/history/{session_id}", response_model=HistoryResponse)
+def list_history(session_id: str) -> HistoryResponse:
+    """查询指定会话的最近历史记录."""
+    message_list: list[dict] = history_repository.list_recent(
+        session_id=session_id,
+        limit=20,
+    )
     item_list: list[HistoryItemResponse] = [
         HistoryItemResponse(
-            id=str(message_dict.get("_id")),  # ObjectId -> str
+            id=str(message.get("_id")),
             session_id=session_id,
-            role=message_dict.get("role"),
-            text=message_dict.get("text"),
-            rewritten_query=message_dict.get("rewritten_query"),
-            item_names=message_dict.get("item_names", []),
-            image_urls=message_dict.get("image_urls", []),
-            ts=message_dict.get("ts")
+            role=str(message.get("role") or ""),
+            text=str(message.get("text") or ""),
+            rewritten_query=str(message.get("rewritten_query") or ""),
+            item_names=message.get("item_names") or [],
+            image_urls=message.get("image_urls") or [],
+            ts=float(message.get("ts") or 0.0),
         )
-        for message_dict in history_message
+        for message in message_list
     ]
-    logger.info(f"查询{session_id}对应的聊天记录,共查询到:{len(item_list)}条记录!")
-    return HistoryResponse(
-        session_id=session_id,
-        items=item_list
+    logger.info(
+        f"[提示] session_id={session_id} | 历史记录查询完成 | count={len(item_list)}"
     )
+    return HistoryResponse(session_id=session_id, items=item_list)
+
 
 if __name__ == "__main__":
     import uvicorn
