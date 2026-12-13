@@ -10,7 +10,6 @@ from typing import Any
 
 import requests
 from requests.models import Response
-
 from app.constants.file_constants import DEFAULT_OUTPUT_DIR_NAME, GLOB_MD_FILES, MD_SUFFIX
 from app.constants.http_constants import (
     HTTP_STATUS_OK,
@@ -191,6 +190,7 @@ def request_mineru_upload_url(state: ImportGraphState, pdf_file_name: str) -> tu
         json=request_payload,
         timeout=MINERU_DOWNLOAD_TIMEOUT_SECONDS,
     )
+
 
     # 3. 校验 HTTP 状态码
     if resp.status_code != HTTP_STATUS_OK:
