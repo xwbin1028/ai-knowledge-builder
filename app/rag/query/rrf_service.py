@@ -14,7 +14,6 @@ from app.process.query.agent.state import QueryGraphState
 from app.shared.runtime.logger import function_log, logger
 
 
-@function_log(func_name="RRF 融合检索结果", return_names=["state"])
 def fuse_by_rrf(state: QueryGraphState) -> QueryGraphState:
     """
     RRF 融合检索结果.

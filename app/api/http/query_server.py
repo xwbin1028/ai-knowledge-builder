@@ -8,8 +8,7 @@ from pathlib import Path
 from mimetypes import guess_type
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
-from sse_starlette.sse import EventSourceResponse
+from fastapi.responses import EventSourceResponse, FileResponse
 
 from app.api.schema.query_schema import (
     HistoryDeleteResponse,
@@ -42,6 +41,9 @@ from app.shared.utils.task_utils import (
 app = FastAPI(title="查询模块接口", description="文档查询 流式输出与历史记录")
 
 
+
+
+
 @app.get("/health")
 def health() -> dict[str, int]:
     """健康检查."""
@@ -71,11 +73,7 @@ def stream(session_id: str, request: Request) -> EventSourceResponse:
     return EventSourceResponse(sse_generator(session_id, request))
 
 
-def invoke_query_graph(
-    session_id: str,
-    original_query: str,
-    is_stream: bool,
-) -> QueryGraphState | None:
+def invoke_query_graph(session_id: str, original_query: str, is_stream: bool):
     """
     执行查询图.
 
@@ -117,8 +115,8 @@ def invoke_query_graph(
         return None
 
 
-@app.post("/query", response_model=QueryAsyncResponse | QueryResponse)
-def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | QueryResponse:
+@app.post("/query")
+def query(tasks: BackgroundTasks, params: QueryRequest):
     """
     触发查询.
 
@@ -137,6 +135,8 @@ def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | 
     is_stream: bool = params.is_stream
 
     clear_task(session_id)
+
+    logger.info("开始建立SSE session_id {}", session_id)
 
     if is_stream:
         create_sse_queue(session_id)
@@ -204,6 +204,7 @@ def list_history(session_id: str) -> HistoryResponse:
         )
         for message in message_list
     ]
+    item_list.sort(key=lambda item: item.ts, reverse=True)
     logger.info(
         f"[提示] session_id={session_id} | 历史记录查询完成 | count={len(item_list)}"
     )

@@ -94,7 +94,6 @@ def parse_pdf_to_markdown(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 路径校验
 # ---------------------------------------------------------------------------
-@function_log(func_name="校验 pdf 路径并确保输出目录可用", return_names=["pdf_path_po", "local_file_dir_po"])
 def validate_pdf_paths(state: ImportGraphState) -> tuple[Path, Path]:
     """
     校验 pdf 路径并确保输出目录可用.
@@ -149,7 +148,6 @@ def validate_pdf_paths(state: ImportGraphState) -> tuple[Path, Path]:
 # ---------------------------------------------------------------------------
 # MinerU 接口
 # ---------------------------------------------------------------------------
-@function_log(func_name="获取 MinerU 上传链接", return_names=["batch_id", "upload_url"])
 def request_mineru_upload_url(state: ImportGraphState, pdf_file_name: str) -> tuple[str, str]:
     """
     申请文件预签名上传链接.
@@ -214,7 +212,6 @@ def request_mineru_upload_url(state: ImportGraphState, pdf_file_name: str) -> tu
     return batch_id, file_urls[0]
 
 
-@function_log(func_name="上传文件至预签名 URL")
 def upload_file_to_url(state: ImportGraphState, pdf_path_po: Path, upload_url: str):
     """
     上传 PDF 到预签名地址.
@@ -250,7 +247,6 @@ def upload_file_to_url(state: ImportGraphState, pdf_path_po: Path, upload_url: s
         raise business_error(RuntimeError, task_id, "上传 PDF HTTP 异常", status_code=resp.status_code)
 
 
-@function_log(func_name="轮询 MinerU 解析结果", return_names=["zip_url"])
 def poll_mineru_zip_url(state: ImportGraphState, batch_id: str) -> str:
     """
     轮询解析结果直到完成.
@@ -348,7 +344,6 @@ def poll_mineru_zip_url(state: ImportGraphState, batch_id: str) -> str:
 # ---------------------------------------------------------------------------
 # 结果下载
 # ---------------------------------------------------------------------------
-@function_log(func_name="下载并解压 MinerU 解析结果", return_names=["md_path"])
 def download_and_extract_md(state: ImportGraphState, zip_url: str, local_file_dir_po: Path, pdf_stem: str) -> str:
     """
     下载解析 ZIP, 解压并提取目标 Markdown 路径.

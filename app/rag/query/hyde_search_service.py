@@ -22,7 +22,6 @@ from app.shared.runtime.load_prompt import load_prompt
 from app.shared.runtime.logger import function_log, logger
 
 
-@function_log(func_name="HyDE 混合检索", return_names=["state"])
 def search_by_hyde(state: QueryGraphState) -> QueryGraphState:
     """
     HyDE 混合检索.

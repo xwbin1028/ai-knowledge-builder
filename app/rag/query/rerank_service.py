@@ -23,7 +23,6 @@ from app.shared.runtime.load_prompt import load_prompt
 from app.shared.runtime.logger import function_log, logger
 
 
-@function_log(func_name="重排检索文档", return_names=["state"])
 def rerank_documents(state: QueryGraphState) -> QueryGraphState:
     """
     重排检索文档.

@@ -28,7 +28,6 @@ _CANDIDATE_LIMIT: int = 10
 _RESULT_LIMIT: int = 5
 
 
-@function_log(func_name="确认商品名称", return_names=["state"])
 def confirm_item_name(state: QueryGraphState) -> QueryGraphState:
     """
     确认商品名称.

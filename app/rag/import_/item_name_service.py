@@ -102,7 +102,6 @@ def recognize_and_index_item_name(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 输入读取
 # ---------------------------------------------------------------------------
-@function_log(func_name="读取主体名称识别输入", return_names=["file_title", "chunks"])
 def load_item_name_input(state: ImportGraphState) -> tuple[str, list[Chunk]]:
     """
     读取并校验 item_name 识别所需的输入.
@@ -207,7 +206,6 @@ def _load_chunks_backup(md_path: str, task_id: str) -> list[Chunk]:
 # ---------------------------------------------------------------------------
 # 主体识别
 # ---------------------------------------------------------------------------
-@function_log(func_name="调用模型识别主体名称", return_names=["item_name"])
 def recognize_item_name(chunks: list[Chunk], file_title: str, task_id: str) -> str:
     """
     调对话模型识别 item_name.
@@ -294,7 +292,6 @@ def _parse_response_text(response: Any) -> str:
 # ---------------------------------------------------------------------------
 # 向量生成
 # ---------------------------------------------------------------------------
-@function_log(func_name="生成主体名称向量", return_names=["dense_vector", "sparse_vector"])
 def embed_item_name(item_name: str, task_id: str) -> tuple[list[float], dict[int, float]]:
     """
     生成 item_name 的稠密与稀疏向量.
@@ -349,7 +346,6 @@ def embed_item_name(item_name: str, task_id: str) -> tuple[list[float], dict[int
 # ---------------------------------------------------------------------------
 # Milvus 集合与写入
 # ---------------------------------------------------------------------------
-@function_log(func_name="准备 item_name 集合")
 def ensure_item_name_collection(task_id: str) -> None:
     """
     确保 item_name 集合存在并可用.
@@ -444,7 +440,6 @@ def ensure_item_name_collection(task_id: str) -> None:
     )
 
 
-@function_log(func_name="覆盖 item_name 向量记录")
 def replace_item_name_record(
     item_name: str,
     dense_vector: list[float],

@@ -84,10 +84,6 @@ def split_document(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 读取与校验
 # ---------------------------------------------------------------------------
-@function_log(
-    func_name="校验并读取 Markdown",
-    return_names=["md_content", "file_title", "md_path_po"],
-)
 def read_markdown(state: ImportGraphState) -> tuple[str, str, Path]:
     """
     校验并读取 Markdown.
@@ -151,7 +147,6 @@ def read_markdown(state: ImportGraphState) -> tuple[str, str, Path]:
 # ---------------------------------------------------------------------------
 # 标题切分
 # ---------------------------------------------------------------------------
-@function_log(func_name="按标题粗切 Markdown", return_names=["title_chunks"])
 def split_by_title(md_content: str, task_id: str) -> list[Chunk]:
     """
     按 Markdown 标题粗切.
@@ -231,7 +226,6 @@ def _flush_chunk(chunks: list[Chunk], title: str, lines: list[str], is_heading: 
     chunks.append({"title": title, "content": "\n".join(lines)})
 
 
-@function_log(func_name="细切超长切片", return_names=["size_chunks"])
 def split_long_chunks(title_chunks: list[Chunk], task_id: str) -> list[Chunk]:
     """
     细切超长切片.
@@ -330,7 +324,6 @@ def _strip_title_line(content: str, title: str) -> str:
 # ---------------------------------------------------------------------------
 # 合并与收尾
 # ---------------------------------------------------------------------------
-@function_log(func_name="合并短碎片切片", return_names=["merged_chunks"])
 def merge_short_chunks(size_chunks: list[Chunk], task_id: str) -> list[Chunk]:
     """
     合并同一标题下的短碎片.
@@ -412,7 +405,6 @@ def append_chunk_metadata(chunks: list[Chunk], file_title: str) -> None:
         chunk.setdefault("parent_title", chunk["title"])
 
 
-@function_log(func_name="备份切分结果")
 def backup_chunks(chunks: list[Chunk], md_path_po: Path, task_id: str) -> None:
     """
     备份切分结果为 JSON, 备份失败只告警.

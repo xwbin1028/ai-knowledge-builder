@@ -95,10 +95,7 @@ def invoke_import_graph(task_id: str, local_file_path: str, local_file_dir: str)
 
 
 @app.post("/upload")
-def upload_file(
-    tasks: BackgroundTasks,
-    files: list[UploadFile] = File(...),
-) -> UploadResponse:
+def upload_file(tasks: BackgroundTasks,files: list[UploadFile] = File(...)) -> UploadResponse:
     """
     上传文件并启动后台导入.
 

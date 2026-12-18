@@ -29,7 +29,6 @@ _OUTPUT_FIELDS: list[str] = [
 ]
 
 
-@function_log(func_name="向量混合检索", return_names=["state"])
 def search_by_embedding(state: QueryGraphState) -> QueryGraphState:
     """
     向量混合检索.

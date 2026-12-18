@@ -13,7 +13,6 @@ from app.shared.runtime.logger import logger
 from app.infra.config.providers import infra_config
 import json
 
-@function_log(func_name="网络搜索补充信息", return_names=["state"])
 def search_by_web(state: QueryGraphState) -> QueryGraphState:
     """
     网络搜索补充信息.
@@ -63,8 +62,8 @@ async def call_bailian_mcp_server(rewritten_query: str) -> Any:
     async with MCPServerStreamableHttp(
             name="bailian web search",
             params={
-                "url": infra_config.mcp_config.mcp_base_url,
-                "headers": {"Authorization": f"Bearer {infra_config.mcp_config.api_key}"},
+                "url": infra_config.mcp.mcp_base_url,
+                "headers": {"Authorization": f"Bearer {infra_config.mcp.api_key}"},
                 "timeout": 100,
             },
             cache_tools_list=True,

@@ -23,7 +23,6 @@ _IMAGE_URL_PATTERN = re.compile(r"!\[.*?\]\((.*?)\)")
 _WEB_IMAGE_SUFFIXES: tuple[str, ...] = (*SUPPORTED_IMAGE_SUFFIXES, ".svg")
 
 
-@function_log(func_name="生成最终答案", return_names=["state"])
 def generate_answer(state: QueryGraphState) -> dict[str, Any]:
     """
     生成最终答案.
