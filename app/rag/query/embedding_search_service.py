@@ -13,6 +13,7 @@ from app.infra.vectorstore.milvus_gateway import milvus_gateway
 from app.process.query.agent.state import QueryGraphState
 from app.shared.runtime.error_utils import business_error
 from app.shared.runtime.logger import function_log, logger
+from app.shared.runtime.observability import observe, update_current_span
 
 # 混合检索参数
 _RANKER_WEIGHTS: tuple[float, float] = (0.5, 0.5)
@@ -127,6 +128,12 @@ def embed_query(
     return dense_list[0], sparse_list[0]
 
 
+@observe(
+    name="milvus-hybrid-search",
+    as_type="retriever",
+    capture_input=False,
+    capture_output=False,
+)
 def hybrid_search_chunks(
     item_names: list[str],
     dense_vector: list[float],
@@ -144,6 +151,15 @@ def hybrid_search_chunks(
         list[dict[str, Any]]: 检索命中的切片, 无结果时为空列表.
     """
     expr: str = f"item_name in {item_names}"
+    update_current_span(
+        input={
+            "collection": milvus_gateway.chunks_collection,
+            "expr": expr,
+            "item_names": item_names,
+            "candidate_limit": _CANDIDATE_LIMIT,
+            "result_limit": _RESULT_LIMIT,
+        }
+    )
     reqs: list[AnnSearchRequest] = milvus_gateway.create_requests(
         dense_vector=dense_vector,
         sparse_vector=sparse_vector,
@@ -159,9 +175,24 @@ def hybrid_search_chunks(
         output_fields=_OUTPUT_FIELDS,
     )
     if not resp or not resp[0]:
+        update_current_span(output={"hit_count": 0, "hits": []})
         return []
-    logger.info(f"[提示] 向量检索完成 | count={len(resp[0])}")
-    return resp[0]
+    hits: list[dict[str, Any]] = resp[0]
+    update_current_span(
+        output={
+            "hit_count": len(hits),
+            "hits": [
+                {
+                    "chunk_id": (item.get("entity") or {}).get("chunk_id"),
+                    "title": (item.get("entity") or {}).get("title"),
+                    "score": round(float(item.get("distance") or 0.0), 4),
+                }
+                for item in hits
+            ],
+        }
+    )
+    logger.info(f"[提示] 向量检索完成 | count={len(hits)}")
+    return hits
 
 
 def normalize_chunks(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:

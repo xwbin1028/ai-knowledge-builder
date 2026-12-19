@@ -10,36 +10,80 @@ from typing import Any
 from agents.mcp import MCPServerStreamableHttp
 from app.process.query.agent.state import QueryGraphState
 from app.shared.runtime.logger import logger
+from app.shared.runtime.observability import observe, update_current_span
 from app.infra.config.providers import infra_config
 import json
 
+
+@observe(
+    name="mcp-web-search",
+    as_type="tool",
+    capture_input=False,
+    capture_output=False,
+)
 def search_by_web(state: QueryGraphState) -> QueryGraphState:
     """
     网络搜索补充信息.
 
-    待实现:
-        1. 通过 MCP 调用百炼联网搜索
-        2. 把查询转成实时网络搜索结果
-        3. 整理标题 链接与摘要
+    业务逻辑:
+        1. 检查 MCP 开关与服务地址, 未启用或未配置则直接跳过
+        2. 校验 rewritten_query
+        3. 通过 MCP 调用百炼联网搜索并解析结果, 异常时降级为空列表
         4. 回写 web_search_docs
 
     Args:
         state: 查询流程状态.
 
     Returns:
-        QueryGraphState: 原样返回, 当前未实现.
+        QueryGraphState: 已写入 web_search_docs 的状态.
     """
+    query_preview = str(state.get("rewritten_query") or state.get("original_query") or "")
+    update_current_span(
+        input={
+            "enabled": infra_config.mcp.enable,
+            "has_url": bool(infra_config.mcp.mcp_base_url),
+            "query": query_preview,
+        }
+    )
+
+    # 0. 检查开关与配置
+    if not infra_config.mcp.enable or not infra_config.mcp.mcp_base_url:
+        logger.info(
+            f"[提示] 跳过 MCP 联网搜索 | enable={infra_config.mcp.enable} "
+            f"| has_url={bool(infra_config.mcp.mcp_base_url)}"
+        )
+        state["web_search_docs"] = []
+        update_current_span(output={"skipped": True, "hit_count": 0, "titles": []})
+        return state
+
     # 1. 获取数据并校验
     rewritten_query: str = validate_and_get_data(state)
-    # 2. 调用联网搜索工具
-    # 执行异步方法 async  event_loop  第一次: result = asyncio.run(异步方法(xx)) [启动event_loop / 协程添加到]
-    #                               后续:   await 函数()  | asyncio.create_task(函数)
-    bailian_result = asyncio.run(call_bailian_mcp_server(rewritten_query))
-    # 3. 进行结果的解析格式化
-    web_search_docs: list[dict] = normalize_web_search_result(bailian_result)
-    # 4. 更新state
-    state['web_search_docs'] = web_search_docs
-    # 5. 返回结果
+    # 2. 调用联网搜索工具并解析格式化, 异常降级不拖垮主检索链路
+    degraded = False
+    error_message: str | None = None
+    try:
+        bailian_result = asyncio.run(call_bailian_mcp_server(rewritten_query))
+        web_search_docs: list[dict] = normalize_web_search_result(bailian_result)
+    except Exception as exc:
+        logger.warning(
+            f"[警告] MCP 联网搜索失败, 已降级为空结果 | query={rewritten_query} | error={exc}"
+        )
+        web_search_docs = []
+        degraded = True
+        error_message = f"{type(exc).__name__}: {exc}"
+    # 3. 更新state
+    state["web_search_docs"] = web_search_docs
+    update_current_span(
+        output={
+            "skipped": False,
+            "degraded": degraded,
+            "hit_count": len(web_search_docs),
+            "titles": [doc.get("title") for doc in web_search_docs[:10]],
+        },
+        level="WARNING" if degraded else None,
+        status_message=error_message,
+    )
+    # 4. 返回结果
     return state
 
 

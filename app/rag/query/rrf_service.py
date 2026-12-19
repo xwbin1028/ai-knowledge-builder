@@ -12,8 +12,15 @@ from app.constants.rrf_constants import (
 )
 from app.process.query.agent.state import QueryGraphState
 from app.shared.runtime.logger import function_log, logger
+from app.shared.runtime.observability import observe, update_current_span
 
 
+@observe(
+    name="rrf-fusion",
+    as_type="span",
+    capture_input=False,
+    capture_output=False,
+)
 def fuse_by_rrf(state: QueryGraphState) -> QueryGraphState:
     """
     RRF 融合检索结果.
@@ -34,9 +41,17 @@ def fuse_by_rrf(state: QueryGraphState) -> QueryGraphState:
     session_id: str = str(state.get("session_id", ""))
     embedding_chunks: list[dict] = state.get("embedding_chunks", [])
     hyde_chunks: list[dict] = state.get("hyde_embedding_chunks", [])
+    update_current_span(
+        input={
+            "embedding_count": len(embedding_chunks),
+            "hyde_count": len(hyde_chunks),
+            "top_k": NODE_RRF_TOP_K,
+        }
+    )
     if not embedding_chunks and not hyde_chunks:
         logger.warning(f"[警告] session_id={session_id} | 两路检索都为空, 跳过 RRF")
         state["rrf_chunks"] = []
+        update_current_span(output={"rrf_count": 0, "rrf_chunks": []})
         return state
 
     # 2. 按权重和名次计算 RRF 分数
@@ -46,10 +61,24 @@ def fuse_by_rrf(state: QueryGraphState) -> QueryGraphState:
     ]
 
     # 3. 去重 排序并截取 Top-K
-    state["rrf_chunks"] = reciprocal_rank_fusion(result_groups)
+    fused_chunks = reciprocal_rank_fusion(result_groups)
+    state["rrf_chunks"] = fused_chunks
+    update_current_span(
+        output={
+            "rrf_count": len(fused_chunks),
+            "rrf_chunks": [
+                {
+                    "chunk_id": chunk.get("chunk_id"),
+                    "title": chunk.get("title"),
+                    "score": round(float(chunk.get("score") or 0.0), 6),
+                }
+                for chunk in fused_chunks
+            ],
+        }
+    )
     logger.info(
         f"[提示] session_id={session_id} | RRF 融合完成 "
-        f"| count={len(state['rrf_chunks'])}"
+        f"| count={len(fused_chunks)}"
     )
 
     # 4. 返回 state

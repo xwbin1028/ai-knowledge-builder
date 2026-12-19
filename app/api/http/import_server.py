@@ -6,6 +6,7 @@
 """
 import shutil
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime
 from mimetypes import guess_type
 from pathlib import Path
@@ -22,6 +23,14 @@ from app.constants.http_constants import (
 from app.process.import_.agent.main_graph import import_graph_app
 from app.process.import_.agent.state import ImportGraphState, create_default_state
 from app.shared.runtime.logger import PROJECT_ROOT, logger
+from app.shared.runtime.observability import (
+    build_langchain_callbacks,
+    check_langfuse_auth,
+    langfuse_trace_context,
+    observe,
+    shutdown_langfuse,
+    update_current_span,
+)
 from app.shared.utils.task_utils import (
     TASK_STATUS_COMPLETED,
     TASK_STATUS_FAILED,
@@ -33,7 +42,22 @@ from app.shared.utils.task_utils import (
     update_task_status,
 )
 
-app = FastAPI(title="导入模块接口", description="文档导入与任务状态查询")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """FastAPI 生命周期: 启动时自检 Langfuse 鉴权, 停机时优雅刷盘关闭."""
+    check_langfuse_auth()
+    try:
+        yield
+    finally:
+        shutdown_langfuse()
+
+
+app = FastAPI(
+    title="导入模块接口",
+    description="文档导入与任务状态查询",
+    lifespan=lifespan,
+)
 
 
 @app.get("/html")
@@ -54,6 +78,34 @@ def return_import_html() -> FileResponse:
         path=str(html_file_po),
         media_type=guess_type(str(html_file_po))[0] or "text/html",
     )
+
+
+@observe(name="rag-import", capture_input=False, capture_output=False)
+def _execute_import_graph(state: ImportGraphState) -> ImportGraphState:
+    """在顶层 rag-import Span 内执行导入图并挂载 LangChain CallbackHandler."""
+    local_file_path = str(state.get("local_file_path") or "")
+    update_current_span(
+        input={
+            "task_id": state.get("task_id", ""),
+            "file_name": Path(local_file_path).name if local_file_path else "",
+        }
+    )
+    callbacks = build_langchain_callbacks()
+    if callbacks:
+        result_state: ImportGraphState = import_graph_app.invoke(
+            state,
+            config={"callbacks": callbacks},
+        )
+    else:
+        result_state = import_graph_app.invoke(state)
+    update_current_span(
+        output={
+            "md_path": result_state.get("md_path"),
+            "item_name": result_state.get("item_name"),
+            "chunk_count": len(result_state.get("chunks") or []),
+        }
+    )
+    return result_state
 
 
 def invoke_import_graph(task_id: str, local_file_path: str, local_file_dir: str) -> None:
@@ -83,7 +135,17 @@ def invoke_import_graph(task_id: str, local_file_path: str, local_file_dir: str)
 
     try:
         update_task_status(task_id, TASK_STATUS_PROCESSING)
-        result_state: ImportGraphState = import_graph_app.invoke(state)
+        with langfuse_trace_context(
+            session_id=task_id,
+            user_id="import-worker",
+            tags=["import"],
+            metadata={
+                "file_name": Path(local_file_path).name,
+                "entry": "import_server",
+            },
+            trace_name="rag-import",
+        ):
+            result_state: ImportGraphState = _execute_import_graph(state)
         update_task_status(task_id, TASK_STATUS_COMPLETED)
         logger.info(
             f"[提示] task_id={task_id} | 导入完成 "
