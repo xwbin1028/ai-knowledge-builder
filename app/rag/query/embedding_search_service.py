@@ -11,14 +11,15 @@ from pymilvus import AnnSearchRequest
 from app.infra.llm.providers import llm_provider
 from app.infra.vectorstore.milvus_gateway import milvus_gateway
 from app.process.query.agent.state import QueryGraphState
+from app.shared.config.common import env_int
 from app.shared.runtime.error_utils import business_error
 from app.shared.runtime.logger import function_log, logger
 from app.shared.runtime.observability import observe, update_current_span
 
-# 混合检索参数
+# 混合检索参数 (批次三调优甜蜜点: 18 / 9, 兼顾多主题召回与本地 CPU 重排延迟)
 _RANKER_WEIGHTS: tuple[float, float] = (0.5, 0.5)
-_CANDIDATE_LIMIT: int = 10
-_RESULT_LIMIT: int = 5
+_CANDIDATE_LIMIT: int = env_int("SEARCH_CANDIDATE_LIMIT", 18)
+_RESULT_LIMIT: int = env_int("SEARCH_RESULT_LIMIT", 9)
 _OUTPUT_FIELDS: list[str] = [
     "chunk_id",
     "title",

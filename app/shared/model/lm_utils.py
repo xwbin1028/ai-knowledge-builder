@@ -72,6 +72,8 @@ def get_llm_client(model: str | None = None, json_mode: bool = False) -> ChatOpe
             temperature=lm_config.llm_temperature or _DEFAULT_TEMPERATURE,
             api_key=lm_config.api_key,
             base_url=lm_config.base_url,
+            max_retries=3,
+            timeout=60,
             extra_body=extra_body,
             model_kwargs=model_kwargs,
         )
