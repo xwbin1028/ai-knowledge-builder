@@ -68,8 +68,13 @@ class LLMProvider:
         Returns:
             list[float]: 归一化后的分数列表.
         """
+        if not question_answer_pair_list:
+            return []
         reranker_model = get_reranker_model()
-        return reranker_model.compute_score(question_answer_pair_list, normalize=True)
+        scores = reranker_model.compute_score(question_answer_pair_list, normalize=True)
+        if isinstance(scores, (int, float)) or not hasattr(scores, "__iter__"):
+            return [float(scores)]
+        return [float(s) for s in scores]
 
     def reranker_str_to_tokens_number(self, content: str) -> int:
         """
