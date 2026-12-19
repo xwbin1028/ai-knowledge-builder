@@ -71,7 +71,6 @@ def generate_chunk_embeddings(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 输入读取
 # ---------------------------------------------------------------------------
-@function_log(func_name="读取待向量化切片", return_names=["chunks"])
 def get_chunks(state: ImportGraphState) -> list[Chunk]:
     """
     读取并校验待向量化的 chunks.
@@ -111,7 +110,6 @@ def get_chunks(state: ImportGraphState) -> list[Chunk]:
 # ---------------------------------------------------------------------------
 # 批量向量化
 # ---------------------------------------------------------------------------
-@function_log(func_name="按批生成切片向量")
 def embed_chunks_in_batches(chunks: list[Chunk], default_item_name: str, task_id: str) -> None:
     """
     按批生成切片向量并回填.

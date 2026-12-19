@@ -21,9 +21,15 @@ from app.infra.llm.providers import llm_provider
 from app.process.query.agent.state import QueryGraphState
 from app.shared.runtime.load_prompt import load_prompt
 from app.shared.runtime.logger import function_log, logger
+from app.shared.runtime.observability import observe, update_current_span
 
 
-@function_log(func_name="重排检索文档", return_names=["state"])
+@observe(
+    name="bge-rerank",
+    as_type="span",
+    capture_input=False,
+    capture_output=False,
+)
 def rerank_documents(state: QueryGraphState) -> QueryGraphState:
     """
     重排检索文档.
@@ -50,11 +56,26 @@ def rerank_documents(state: QueryGraphState) -> QueryGraphState:
 
     # 1. 合并两路文档
     merge_list: list[dict] = rrf_chunks + web_search_docs
+    update_current_span(
+        input={
+            "query": rewritten_query,
+            "rrf_count": len(rrf_chunks),
+            "web_count": len(web_search_docs),
+            "merged_count": len(merge_list),
+        }
+    )
     if not merge_list or not rewritten_query:
         logger.warning(
             f"[警告] session_id={session_id} | 缺少重排输入, 直接返回"
         )
         state["reranked_docs"] = merge_list
+        update_current_span(
+            output={
+                "before_cutoff_count": len(merge_list),
+                "after_cutoff_count": len(merge_list),
+                "scores": [],
+            }
+        )
         return state
 
     # 2. 按 token 限制压缩过长内容
@@ -72,10 +93,25 @@ def rerank_documents(state: QueryGraphState) -> QueryGraphState:
     merge_list.sort(key=lambda item: item.get("score", 0.0), reverse=True)
 
     # 4. 动态截取 Top-K 并回写
-    state["reranked_docs"] = dynamic_top_k(merge_list)
+    reranked_docs = dynamic_top_k(merge_list)
+    state["reranked_docs"] = reranked_docs
+    update_current_span(
+        output={
+            "before_cutoff_count": len(merge_list),
+            "after_cutoff_count": len(reranked_docs),
+            "scores": [
+                {
+                    "title": chunk.get("title"),
+                    "type": chunk.get("type"),
+                    "score": round(float(chunk.get("score") or 0.0), 4),
+                }
+                for chunk in reranked_docs
+            ],
+        }
+    )
     logger.info(
         f"[提示] session_id={session_id} | 重排完成 "
-        f"| input={len(merge_list)} | output={len(state['reranked_docs'])}"
+        f"| input={len(merge_list)} | output={len(reranked_docs)}"
     )
     return state
 
@@ -113,6 +149,12 @@ def create_question_answer_pairs(
     return pair_list
 
 
+@observe(
+    name="rerank-llm-compress",
+    as_type="span",
+    capture_input=False,
+    capture_output=False,
+)
 def compress_content(
     rewritten_query: str,
     content: str,
@@ -136,6 +178,14 @@ def compress_content(
             / RERANK_SUMMARY_CHAR_RATIO
         ),
     )
+    update_current_span(
+        input={
+            "query": rewritten_query,
+            "question_tokens": question_token_number,
+            "original_chars": len(content),
+            "target_limit": limit,
+        }
+    )
     prompt_text: str = load_prompt(
         PROMPT_RERANK_TEXT_REFINE,
         question=rewritten_query,
@@ -144,7 +194,14 @@ def compress_content(
     )
     llm_client = llm_provider.chat()
     chain = llm_client | StrOutputParser()
-    return chain.invoke([HumanMessage(content=prompt_text)])
+    compressed: str = chain.invoke([HumanMessage(content=prompt_text)])
+    update_current_span(
+        output={
+            "compressed_chars": len(compressed),
+            "compressed_preview": compressed[:200],
+        }
+    )
+    return compressed
 
 
 def dynamic_top_k(merge_list: list[dict]) -> list[dict]:

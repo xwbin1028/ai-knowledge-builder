@@ -12,6 +12,8 @@ class QueryRequest(BaseModel):
     query: str
     session_id: str
     is_stream: bool
+    tags: list[str] | None = None
+    user_id: str | None = None
 
 
 class QueryAsyncResponse(BaseModel):

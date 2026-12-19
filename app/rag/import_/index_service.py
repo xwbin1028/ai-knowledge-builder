@@ -96,7 +96,6 @@ def index_chunks(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 输入读取
 # ---------------------------------------------------------------------------
-@function_log(func_name="读取待入库切片", return_names=["embeddings_content"])
 def get_embeddings_content(state: ImportGraphState) -> list[Chunk]:
     """
     读取并校验待入库切片.
@@ -133,7 +132,6 @@ def get_embeddings_content(state: ImportGraphState) -> list[Chunk]:
     return embeddings_content
 
 
-@function_log(func_name="确定本次覆盖的文件标题", return_names=["file_title"])
 def resolve_file_title(
     state: ImportGraphState,
     embeddings_content: list[Chunk],
@@ -188,7 +186,6 @@ def resolve_file_title(
 # ---------------------------------------------------------------------------
 # Milvus 集合与写入
 # ---------------------------------------------------------------------------
-@function_log(func_name="准备 chunks 集合")
 def ensure_chunks_collection(task_id: str) -> None:
     """
     确保 chunks 集合存在并可用.
@@ -302,13 +299,7 @@ def ensure_chunks_collection(task_id: str) -> None:
     )
 
 
-@function_log(func_name="覆盖切片向量记录")
-def replace_chunks_records(
-    embeddings_content: list[Chunk],
-    file_title: str,
-    default_item_name: str,
-    task_id: str,
-) -> None:
+def replace_chunks_records(embeddings_content: list[Chunk],file_title: str,default_item_name: str,task_id: str):
     """
     按 file_title 覆盖 chunks 集合记录.
 

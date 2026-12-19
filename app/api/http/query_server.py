@@ -4,12 +4,12 @@
 职责: 提供查询页面 流式事件 同步查询与历史记录接口.
 边界: 只做参数校验与图调用, 业务逻辑在查询节点中.
 """
-from pathlib import Path
+from contextlib import asynccontextmanager
 from mimetypes import guess_type
+from pathlib import Path
 
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
-from sse_starlette.sse import EventSourceResponse
+from fastapi.responses import EventSourceResponse, FileResponse
 
 from app.api.schema.query_schema import (
     HistoryDeleteResponse,
@@ -24,9 +24,18 @@ from app.infra.persistence.history_repository import history_repository
 from app.process.query.agent.main_graph import query_graph_app
 from app.process.query.agent.state import QueryGraphState, create_query_default_state
 from app.shared.runtime.logger import PROJECT_ROOT, logger
+from app.shared.runtime.observability import (
+    build_langchain_callbacks,
+    check_langfuse_auth,
+    langfuse_trace_context,
+    observe,
+    shutdown_langfuse,
+    update_current_span,
+)
 from app.shared.utils.sse_utils import (
     SSEEvent,
     create_sse_queue,
+    get_sse_queue,
     push_to_session,
     sse_generator,
 )
@@ -39,7 +48,25 @@ from app.shared.utils.task_utils import (
     update_task_status,
 )
 
-app = FastAPI(title="查询模块接口", description="文档查询 流式输出与历史记录")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    """FastAPI 生命周期: 启动时自检 Langfuse 鉴权, 停机时优雅刷盘关闭."""
+    check_langfuse_auth()
+    try:
+        yield
+    finally:
+        shutdown_langfuse()
+
+
+app = FastAPI(
+    title="查询模块接口",
+    description="文档查询 流式输出与历史记录",
+    lifespan=lifespan,
+)
+
+
+
 
 
 @app.get("/health")
@@ -68,14 +95,43 @@ def return_chat_html() -> FileResponse:
 @app.get("/stream/{session_id}")
 def stream(session_id: str, request: Request) -> EventSourceResponse:
     """建立 SSE 流式连接."""
-    return EventSourceResponse(sse_generator(session_id, request))
+    return EventSourceResponse(sse_generator(session_id, request, on_close=clear_task))
+
+
+@observe(name="rag-query", capture_input=False, capture_output=False)
+def _execute_query_graph(state: QueryGraphState) -> QueryGraphState:
+    """在顶层 rag-query Span 内执行查询图并挂载 LangChain CallbackHandler."""
+    update_current_span(
+        input={
+            "query": state.get("original_query", ""),
+            "is_stream": bool(state.get("is_stream", False)),
+        }
+    )
+    callbacks = build_langchain_callbacks()
+    if callbacks:
+        result_state: QueryGraphState = query_graph_app.invoke(
+            state,
+            config={"callbacks": callbacks},
+        )
+    else:
+        result_state = query_graph_app.invoke(state)
+    update_current_span(
+        output={
+            "answer": result_state.get("answer", ""),
+            "item_names": result_state.get("item_names", []),
+            "image_urls": result_state.get("image_urls", []),
+        }
+    )
+    return result_state
 
 
 def invoke_query_graph(
     session_id: str,
     original_query: str,
     is_stream: bool,
-) -> QueryGraphState | None:
+    tags: list[str] | None = None,
+    user_id: str = "anonymous",
+):
     """
     执行查询图.
 
@@ -83,6 +139,8 @@ def invoke_query_graph(
         session_id: 会话 ID.
         original_query: 用户原始问题.
         is_stream: 是否流式输出.
+        tags: Langfuse Trace 标签 (如 ["eval"] / ["loadtest"], 默认 ["online", "stream"|"sync"]).
+        user_id: Langfuse 用户标识, 默认 "anonymous".
 
     Returns:
         QueryGraphState | None: 查询成功返回最终状态, 失败返回 None.
@@ -92,10 +150,19 @@ def invoke_query_graph(
         original_query=original_query,
         is_stream=is_stream,
     )
+    mode_tag = "stream" if is_stream else "sync"
+    effective_tags = [*tags, mode_tag] if tags else ["online", mode_tag]
 
     try:
         update_task_status(session_id, TASK_STATUS_PROCESSING, is_stream)
-        result_state: QueryGraphState = query_graph_app.invoke(state)
+        with langfuse_trace_context(
+            session_id=session_id,
+            user_id=user_id,
+            tags=effective_tags,
+            metadata={"is_stream": is_stream, "entry": "query_server"},
+            trace_name="rag-query",
+        ):
+            result_state: QueryGraphState = _execute_query_graph(state)
         update_task_status(session_id, TASK_STATUS_COMPLETED, is_stream)
 
         if is_stream:
@@ -115,10 +182,13 @@ def invoke_query_graph(
         if is_stream:
             push_to_session(session_id, SSEEvent.ERROR, {"error": str(exc)})
         return None
+    finally:
+        if is_stream and get_sse_queue(session_id) is None:
+            clear_task(session_id)
 
 
-@app.post("/query", response_model=QueryAsyncResponse | QueryResponse)
-def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | QueryResponse:
+@app.post("/query")
+def query(tasks: BackgroundTasks, params: QueryRequest):
     """
     触发查询.
 
@@ -135,8 +205,12 @@ def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | 
     session_id: str = params.session_id
     original_query: str = params.query
     is_stream: bool = params.is_stream
+    tags: list[str] | None = params.tags
+    user_id: str = (params.user_id or "anonymous").strip() or "anonymous"
 
     clear_task(session_id)
+
+    logger.info("开始建立SSE session_id {}", session_id)
 
     if is_stream:
         create_sse_queue(session_id)
@@ -145,30 +219,38 @@ def query(tasks: BackgroundTasks, params: QueryRequest) -> QueryAsyncResponse | 
             session_id=session_id,
             original_query=original_query,
             is_stream=is_stream,
+            tags=tags,
+            user_id=user_id,
         )
         return QueryAsyncResponse(
             message=f"{session_id}任务开始查询中...",
             session_id=session_id,
         )
 
-    result_state = invoke_query_graph(
-        session_id=session_id,
-        original_query=original_query,
-        is_stream=is_stream,
-    )
-    if result_state is None:
-        raise HTTPException(
-            status_code=HTTP_STATUS_SERVER_ERROR_START,
-            detail="查询失败, 请查看服务日志",
+    try:
+        result_state = invoke_query_graph(
+            session_id=session_id,
+            original_query=original_query,
+            is_stream=is_stream,
+            tags=tags,
+            user_id=user_id,
         )
+        if result_state is None:
+            raise HTTPException(
+                status_code=HTTP_STATUS_SERVER_ERROR_START,
+                detail="查询失败, 请查看服务日志",
+            )
 
-    return QueryResponse(
-        message=f"{session_id}已经处理完毕了!",
-        session_id=session_id,
-        answer=str(result_state.get("answer") or ""),
-        done_list=get_done_task_list(session_id),
-        image_urls=result_state.get("image_urls", []),
-    )
+        done_list = get_done_task_list(session_id)
+        return QueryResponse(
+            message=f"{session_id}已经处理完毕了!",
+            session_id=session_id,
+            answer=str(result_state.get("answer") or ""),
+            done_list=done_list,
+            image_urls=result_state.get("image_urls", []),
+        )
+    finally:
+        clear_task(session_id)
 
 
 @app.delete("/history/{session_id}", response_model=HistoryDeleteResponse)
@@ -204,6 +286,7 @@ def list_history(session_id: str) -> HistoryResponse:
         )
         for message in message_list
     ]
+    item_list.sort(key=lambda item: item.ts, reverse=True)
     logger.info(
         f"[提示] session_id={session_id} | 历史记录查询完成 | count={len(item_list)}"
     )

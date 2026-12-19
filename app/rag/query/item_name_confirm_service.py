@@ -28,7 +28,6 @@ _CANDIDATE_LIMIT: int = 10
 _RESULT_LIMIT: int = 5
 
 
-@function_log(func_name="确认商品名称", return_names=["state"])
 def confirm_item_name(state: QueryGraphState) -> QueryGraphState:
     """
     确认商品名称.
@@ -200,11 +199,12 @@ def search_item_names(model_item_names: list[str]) -> dict[str, list[dict[str, A
             limit=_CANDIDATE_LIMIT,
         )
         resp = milvus_gateway.hybrid_search(
-            collection_name=milvus_gateway.chunks_collection,
+            collection_name=milvus_gateway.item_name_collection,
             reqs=reqs,
             ranker_weights=(0.5, 0.5),
             norm_score=True,
             limit=_RESULT_LIMIT,
+            output_fields=["item_name"],
         )
         if not resp or not resp[0]:
             logger.warning(f"[警告] item_name={model_item_name} | 未检索到关联商品")

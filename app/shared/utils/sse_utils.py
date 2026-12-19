@@ -7,7 +7,7 @@ SSE 流式通信.
 import asyncio
 import json
 import queue
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
 from fastapi import Request
@@ -66,13 +66,18 @@ def push_to_session(session_id: str, event: str, data: dict[str, Any]) -> None:
     session_queue.put({"event": event, "data": data})
 
 
-async def sse_generator(session_id: str, request: Request) -> AsyncGenerator[str, None]:
+async def sse_generator(
+    session_id: str,
+    request: Request,
+    on_close: Callable[[str], None] | None = None,
+) -> AsyncGenerator[str, None]:
     """
     持续读取会话队列并产出 SSE 报文.
 
     Args:
         session_id: 会话 ID.
         request: FastAPI 请求对象, 用于检测断开.
+        on_close: 生成器结束时的清理回调 (如释放内存任务态).
 
     Yields:
         str: SSE 报文.
@@ -80,6 +85,8 @@ async def sse_generator(session_id: str, request: Request) -> AsyncGenerator[str
     session_queue = get_sse_queue(session_id)
     if session_queue is None:
         logger.warning(f"[警告] session_id={session_id} | 队列不存在, 无法推送")
+        if on_close is not None:
+            on_close(session_id)
         return
 
     loop = asyncio.get_running_loop()
@@ -102,6 +109,11 @@ async def sse_generator(session_id: str, request: Request) -> AsyncGenerator[str
                 logger.info(f"[提示] session_id={session_id} | 收到关闭信号")
                 break
             yield _sse_pack(event, data)
+            if event in (SSEEvent.FINAL, SSEEvent.ERROR):
+                logger.debug(
+                    f"[调试] session_id={session_id} | 终态事件已推送, 结束 SSE 流 | event={event}"
+                )
+                break
     except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
         logger.info(f"[提示] session_id={session_id} | 连接取消或对端断开")
     except Exception:
@@ -109,3 +121,5 @@ async def sse_generator(session_id: str, request: Request) -> AsyncGenerator[str
     finally:
         logger.debug(f"[调试] session_id={session_id} | SSE 生成器结束")
         remove_sse_queue(session_id)
+        if on_close is not None:
+            on_close(session_id)

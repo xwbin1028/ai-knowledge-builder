@@ -100,7 +100,6 @@ def enrich_markdown_images(state: ImportGraphState) -> ImportGraphState:
 # ---------------------------------------------------------------------------
 # 读取与收集
 # ---------------------------------------------------------------------------
-@function_log(func_name="加载并校验 Markdown 数据",return_names=["md_content", "md_path_po", "image_dir_po"])
 def load_markdown(state: ImportGraphState) -> tuple[str, Path, Path | None]:
     """
     加载并校验 Markdown, 定位图片目录.
@@ -146,7 +145,6 @@ def load_markdown(state: ImportGraphState) -> tuple[str, Path, Path | None]:
     return md_content, md_path_po, image_dir_po
 
 
-@function_log(func_name="收集 Markdown 图片引用", return_names=["image_ref_list"])
 def collect_image_refs(state: ImportGraphState, image_dir_po: Path, md_content: str) -> list[ImageRef]:
     """
     收集图片目录中的引用及上下文.
@@ -208,7 +206,6 @@ def collect_image_refs(state: ImportGraphState, image_dir_po: Path, md_content: 
 # ---------------------------------------------------------------------------
 # 多模态描述
 # ---------------------------------------------------------------------------
-@function_log(func_name="调用视觉模型生成图片说明", return_names=["image_desc_map"])
 def describe_images(state: ImportGraphState, image_ref_list: list[ImageRef], doc_stem: str, ) -> dict[str, str]:
     """
     调用视觉模型为图片生成文字说明.
@@ -305,7 +302,6 @@ def _request_image_description(image_name: str, image_path_po: Path, image_promp
 # ---------------------------------------------------------------------------
 # MinIO 上传
 # ---------------------------------------------------------------------------
-@function_log(func_name="上传图片到 MinIO", return_names=["image_url_map"])
 def upload_images_to_minio(state: ImportGraphState, image_ref_list: list[ImageRef], doc_stem: str) -> dict[str, str]:
     """
     上传图片到 MinIO.
@@ -388,7 +384,6 @@ def upload_images_to_minio(state: ImportGraphState, image_ref_list: list[ImageRe
 # ---------------------------------------------------------------------------
 # 正文替换与落盘
 # ---------------------------------------------------------------------------
-@function_log(func_name="替换 Markdown 图片地址", return_names=["md_content"])
 def replace_image_refs(md_content: str, image_url_map: dict[str, str], image_desc_map: dict[str, str],) -> str:
     """
     把图片引用替换为 MinIO URL 与图片说明.
@@ -430,7 +425,6 @@ def replace_image_refs(md_content: str, image_url_map: dict[str, str], image_des
     return md_content
 
 
-@function_log(func_name="保存增强后的 Markdown", return_names=["enriched_md_path"])
 def save_enriched_md(enriched_md_content: str, md_path_po: Path) -> str:
     """
     保存增强后的 Markdown 副本, 不覆盖原文件.

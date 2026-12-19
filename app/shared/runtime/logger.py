@@ -18,8 +18,15 @@ from loguru import logger
 # ---------------------------------------------------------------------------
 # 环境配置
 # ---------------------------------------------------------------------------
-# 加载 .env, 不覆盖已存在的系统环境变量
-load_dotenv()
+# 显式定位项目根目录 .env 并加载, 与 app.shared.config.common 保持一致优先级
+_LOGGER_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
+_LOGGER_DOTENV_OVERRIDE = os.getenv("DOTENV_OVERRIDE", "").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+load_dotenv(dotenv_path=_LOGGER_PROJECT_ROOT / ".env", override=_LOGGER_DOTENV_OVERRIDE)
 
 # 缺省值兜底, 避免配置缺失导致启动失败
 LOG_CONSOLE_ENABLE = os.getenv("LOG_CONSOLE_ENABLE", "True").lower() == "true"

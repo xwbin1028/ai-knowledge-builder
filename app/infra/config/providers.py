@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 from app.shared.config.bailian_mcp_config import McpConfig, mcp_config
 from app.shared.config.embedding_config import EmbeddingConfig, embedding_config
+from app.shared.config.langfuse_config import LangfuseConfig, langfuse_config
 from app.shared.config.lm_config import LLMConfig, lm_config
 from app.shared.config.milvus_config import MilvusConfig, milvus_config
 from app.shared.config.mineru_config import MinerUConfig, mineru_config
@@ -20,6 +21,7 @@ class InfraConfig:
     """基础设施配置汇总."""
 
     embedding: EmbeddingConfig = field(default_factory=lambda: embedding_config)
+    langfuse: LangfuseConfig = field(default_factory=lambda: langfuse_config)
     llm: LLMConfig = field(default_factory=lambda: lm_config)
     mcp: McpConfig = field(default_factory=lambda: mcp_config)
     milvus: MilvusConfig = field(default_factory=lambda: milvus_config)
